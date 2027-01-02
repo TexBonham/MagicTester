@@ -363,16 +363,7 @@ pub fn resolve_all(
     // `resolved_object_filter` binds anaphoric scopes (e.g. `controller:
     // TargetPlayer`) from the ability before matching.
     let (boundary, matching) = instruction_boundary(state, ability, |state| {
-        let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
-        let ctx = crate::game::filter::FilterContext::from_ability(ability);
-        state
-            .battlefield
-            .iter()
-            .filter(|id| {
-                crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
-            })
-            .copied()
-            .collect()
+        mass_control_population(state, ability, target)
     });
 
     for obj_id in matching {
@@ -404,6 +395,26 @@ pub fn resolve_all(
     });
 
     Ok(())
+}
+
+/// CR 611.2c + CR 608.2c: the permanents "gain control of all <filter>" is about, those its
+/// controller already has included. `resolve_all` acts on this list, and a following "untap those
+/// creatures" names it.
+pub(super) fn mass_control_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
+        })
+        .copied()
+        .collect()
 }
 
 /// CR 613.3: The player who gains control. Normally the ability controller;

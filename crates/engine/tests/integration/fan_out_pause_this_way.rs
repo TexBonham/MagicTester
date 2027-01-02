@@ -49,8 +49,9 @@ fn scenario_for(players: u8) -> GameScenario {
     }
 }
 
-/// Each player `i` holds only `discards[i]` (P0 also holds the spell). Every
-/// seat chooses the discard branch; returns the number of cards P0 drew.
+/// Each player `i` holds only `discards[i]` (P0 also holds the spell) and has a
+/// creature, so that both halves are possible (CR 608.2d). Every seat chooses the
+/// discard branch; returns the number of cards P0 drew.
 fn fan_out_discard_draws(discards: &[&str]) -> usize {
     let players = u8::try_from(discards.len()).expect("small seat count");
     let mut scenario = scenario_for(players);
@@ -58,6 +59,7 @@ fn fan_out_discard_draws(discards: &[&str]) -> usize {
     let mut discarded = Vec::new();
     for (seat, &card) in (0..players).map(PlayerId).zip(discards) {
         scenario.with_library_top(seat, &LIBRARY);
+        scenario.add_creature(seat, "Bystander", 1, 1);
         let id = if card == "Grizzly Bears" {
             scenario.add_card_to_hand(seat, card)
         } else {

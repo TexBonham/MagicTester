@@ -59,7 +59,7 @@ use crate::types::ability::LifeGainBasis;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, CastManaObjectScope,
     CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipCall, CoinFlipRun,
-    CombatRelationSubject, Comparator, ContinuousModification, CopyManaValueLimit,
+    CombatRelationSubject, Comparator, ContinuousModification, ControllerRef, CopyManaValueLimit,
     CopyRetargetPermission, DamageAssignmentBasis, DamageModification, DelayedTriggerCondition,
     Duration, Effect, FilterProp, ManaModification, ManaProduction, ModalSelectionConstraint,
     OpponentMayScope, ParsedCondition, PerPlayerScope, PermissionGrantee, PlayerFilter,
@@ -71,7 +71,10 @@ use crate::types::ability::{
     VoterScope, ZoneOwner,
 };
 use crate::types::ability::{HistoryWindow, TurnWindow};
-use crate::types::ability_visit::nodes::visit_ability_def as visit_ability_def_nodes;
+use crate::types::ability_visit::nodes::{
+    visit_ability_def as visit_ability_def_nodes, visit_replacement as visit_replacement_nodes,
+    visit_static as visit_static_nodes, visit_trigger as visit_trigger_nodes,
+};
 use crate::types::ability_visit::DefinitionNode;
 use crate::types::ability_visit::{
     visit_ability_def, visit_replacement, visit_static, visit_trigger,
@@ -7859,6 +7862,78 @@ fn unit_represents_both_damage_audiences(parsed: &ParsedAbilities) -> bool {
     for replacement in &parsed.replacements {
         let _ = visit_replacement(replacement, &mut check);
     }
+    found || unit_joins_a_targeted_player_and_their_permanents(parsed)
+}
+
+/// CR 608.2f: "4 damage to target player and each creature that player controls" (Flame Wave) is
+/// a targeted hit with the mass damage as its direct continuation: same amount, same dealer. The
+/// engine deals such a pair as one action (`deal_damage::joins_next_damage_clause`), so prevention
+/// and replacement effects see one event, as with one `DamageAll`. A later sentence
+/// (`SequentialSibling`) or a conditional one is an action of its own and doesn't count.
+fn unit_joins_a_targeted_player_and_their_permanents(parsed: &ParsedAbilities) -> bool {
+    /// The permanents of that player, or of the targeted permanent's controller.
+    fn is_theirs(population: &TargetFilter) -> bool {
+        match population {
+            TargetFilter::Typed(typed) => {
+                typed.controller == Some(ControllerRef::ParentTargetController)
+            }
+            TargetFilter::Or { filters } => !filters.is_empty() && filters.iter().all(is_theirs),
+            _ => false,
+        }
+    }
+
+    fn is_the_pair(def: &AbilityDefinition) -> bool {
+        let Effect::DealDamage {
+            amount,
+            target,
+            damage_source,
+            ..
+        } = &*def.effect
+        else {
+            return false;
+        };
+        let names_a_player = match target {
+            TargetFilter::Any => true,
+            TargetFilter::Or { filters } => filters.iter().any(TargetFilter::denotes_player_target),
+            single => single.denotes_player_target(),
+        };
+        names_a_player
+            && def.sub_ability.as_deref().is_some_and(|next| {
+                next.sub_link == SubAbilityLink::ContinuationStep
+                    && next.condition.is_none()
+                    && matches!(
+                        &*next.effect,
+                        Effect::DamageAll {
+                            amount: swept,
+                            target: population,
+                            damage_source: sweeper,
+                            ..
+                        } if swept == amount
+                            && sweeper == damage_source
+                            && is_theirs(population)
+                    )
+            })
+    }
+
+    let mut found = false;
+    let mut check = |node: DefinitionNode<'_>| {
+        if let DefinitionNode::Ability(def) = node {
+            found |= is_the_pair(def);
+        }
+        ControlFlow::<()>::Continue(())
+    };
+    for def in &parsed.abilities {
+        let _ = visit_ability_def_nodes(def, &mut check);
+    }
+    for trigger in &parsed.triggers {
+        let _ = visit_trigger_nodes(trigger, &mut check);
+    }
+    for static_def in &parsed.statics {
+        let _ = visit_static_nodes(static_def, &mut check);
+    }
+    for replacement in &parsed.replacements {
+        let _ = visit_replacement_nodes(replacement, &mut check);
+    }
     found
 }
 
@@ -7867,12 +7942,13 @@ fn unit_represents_both_damage_audiences(parsed: &ParsedAbilities) -> bool {
 /// simultaneously." A damage clause whose subject conjoins a player scope and an
 /// object scope — in EITHER ordering — is one such action taken on both
 /// audiences, so the correct representation is a single `Effect::DamageAll`
-/// carrying both `target` and a non-null `player_filter`. A parse that
+/// carrying both `target` and a non-null `player_filter`, or the joined pair of
+/// [`unit_joins_a_targeted_player_and_their_permanents`]. A parse that
 /// represents only one audience has silently discarded the other.
 ///
 /// CR 120.4b: damage is dealt as modified by replacement and prevention effects
 /// (rules 614 and 615), so that single event is what those shields observe —
-/// which is why splitting the audiences into two chained effects is not merely
+/// which is why splitting the audiences into two unjoined effects is not merely
 /// untidy but observably wrong.
 ///
 /// The detector is POSITION-based, not spelling-based: it classifies each
@@ -18430,18 +18506,37 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// The detector reports POSITION, not spelling — so the families this fix
-    /// defers (an announced target, an anaphor) must still be visible. Without
-    /// this, deferring them would be silent rather than merely incomplete.
+    /// CR 608.2f: an announced player and their permanents are one action of two joined
+    /// steps. The same steps as two sentences, or with one of them missing, are not.
     #[test]
-    fn damage_subject_conjunction_detector_sees_the_deferred_families() {
-        assert!(
-            damage_conjunction_fires(
-                "This spell deals 3 damage to target player and each creature that player controls.",
-                &["Sorcery"],
-            ),
-            "the announced-target family must be reported even though this change defers it"
-        );
+    fn damage_subject_conjunction_detector_knows_the_joined_pair() {
+        for text in [
+            "This spell deals 3 damage to target player and each creature that player controls.",
+            "This spell deals 4 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.",
+            "This spell deals 10 damage to target opponent and each creature and planeswalker they control.",
+        ] {
+            assert_silent_with_anchor_present(text, &["Sorcery"], text);
+        }
+
+        let text =
+            "This spell deals 3 damage to target player and each creature that player controls.";
+        let fires = |change: fn(&mut AbilityDefinition)| {
+            let mut parsed = parse(text, &["Sorcery"]);
+            change(&mut parsed.abilities[0]);
+            let mut found = Vec::new();
+            super::detect_damage_subject_conjunction(
+                &text.to_ascii_lowercase(),
+                text,
+                &parsed,
+                &mut found,
+            );
+            !found.is_empty()
+        };
+        assert!(!fires(|_| ()));
+        assert!(fires(|head| head.sub_ability = None));
+        assert!(fires(|head| {
+            head.sub_ability.as_mut().unwrap().sub_link = super::SubAbilityLink::SequentialSibling;
+        }));
     }
 
     /// Conjunct classification is the detector's whole grammar; pin it directly

@@ -5020,7 +5020,11 @@ fn hand_size_definitions(
         .filter_map(|id| state.objects.get(id))
         .flat_map(|obj| {
             let context = &context;
+            // CR 402.2 + CR 109.5: games saved before the carrier of "you have no maximum hand
+            // size" named its player: such an emblem means its controller.
+            let unnamed_player_is_another = obj.is_emblem && obj.controller != player;
             super::functioning_abilities::active_static_definitions_indexed(state, obj, None)
+                .filter(move |(_, def)| !(unnamed_player_is_another && def.affected.is_none()))
                 .filter_map(move |(index, def)| {
                     let effect = hand_size_effect(&def.mode)?;
                     super::static_abilities::static_ability_match_applies(

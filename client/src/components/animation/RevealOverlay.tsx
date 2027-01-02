@@ -46,11 +46,12 @@ function RevealCard({ card }: { card: { id: number; name: string; oracleId?: str
  * Passive overlay surfacing a multi-card top-of-library reveal to every player.
  *
  * CR 701.20b: revealed cards are public to all players. When an effect reveals
- * several top-of-library cards at once ("reveal the top N", or "look at the top
- * N, reveal any number" — e.g. Lead the Stampede), the engine publishes them to
- * `revealed_cards` for the duration of the choice and un-redacts them in every
- * viewer's filtered state. `LibraryPile` only renders the single top card, so
- * the cards past the first were otherwise invisible (issues #2366, #2005).
+ * several top-of-library cards at once ("reveal the top N"), the engine publishes
+ * them to `revealed_cards` for the duration of the choice and un-redacts them in
+ * every viewer's filtered state. `LibraryPile` only renders the single top card,
+ * so the cards past the first were otherwise invisible (issue #2366). Cards that
+ * are only looked at (CR 701.20e, "look at the top N, reveal any number" — Lead
+ * the Stampede) never come here: only the taken ones are revealed.
  *
  * Scope is deliberately the gap `LibraryPile` leaves: 2+ revealed cards that are
  * still in a library zone. A single persistently-revealed top card (Future

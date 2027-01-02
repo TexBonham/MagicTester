@@ -4442,6 +4442,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     }
 
     bind_copy_population_exclusion(&mut def);
+    bind_both_creatures_of_a_block(&mut def);
     let history = match (transport, def.execute.take()) {
         (Some(transport), Some(execute)) => {
             let lowered = transport.finish(*execute);
@@ -4473,6 +4474,40 @@ fn targets_only_population(filter: &TargetFilter, types: &[TypeFilter]) -> bool 
         }),
         _ => false,
     }
+}
+
+/// CR 509.1 + CR 608.2k: "When this creature blocks a creature, destroy both creatures" (Alaborn
+/// Zealot): the first instruction of a blocking trigger names no set that an earlier one made. Both
+/// are the creatures of the event, the other one ("that creature") and the one the trigger is about,
+/// destroyed as one instruction like "destroy that creature and this creature" (Loyal Sentry).
+fn bind_both_creatures_of_a_block(def: &mut TriggerDefinition) {
+    let blocks = matches!(
+        def.mode,
+        TriggerMode::Blocks | TriggerMode::BlocksOrBecomesBlocked | TriggerMode::BecomesBlocked
+    );
+    let (true, Some(own @ (TargetFilter::SelfRef | TargetFilter::AttachedTo)), Some(execute)) =
+        (blocks, def.valid_card.clone(), def.execute.as_deref_mut())
+    else {
+        return;
+    };
+    let Effect::Destroy {
+        target: target @ TargetFilter::TrackedSet { .. },
+        cant_regenerate,
+    } = &mut *execute.effect
+    else {
+        return;
+    };
+    *target = TargetFilter::ParentTarget;
+    let mut second = AbilityDefinition::new(
+        execute.kind,
+        Effect::Destroy {
+            target: own,
+            cant_regenerate: *cant_regenerate,
+        },
+    );
+    second.instruction_join = crate::types::ability::InstructionJoin::ListSlot;
+    second.sub_ability = execute.sub_ability.take();
+    execute.sub_ability = Some(Box::new(second));
 }
 
 /// CR 608.2k: “Other” refers to the object named in the trigger condition.

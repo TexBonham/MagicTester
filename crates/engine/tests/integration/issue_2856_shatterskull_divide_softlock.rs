@@ -177,11 +177,11 @@ fn shatterskull_x6_instead_division_is_not_rechosen_at_resolution() {
                 runner
                     .act(GameAction::DistributeAmong {
                         distribution: vec![
-                            (TargetRef::Object(wall_a), 3),
-                            (TargetRef::Object(wall_b), 3),
+                            (TargetRef::Object(wall_a), 5),
+                            (TargetRef::Object(wall_b), 7),
                         ],
                     })
-                    .expect("the announced division is legal");
+                    .expect("twice X is what is divided while casting");
             }
             _ => break,
         }
@@ -214,11 +214,10 @@ fn shatterskull_x6_instead_division_is_not_rechosen_at_resolution() {
     }
 
     let damage_of = |id: ObjectId| runner.state().objects[&id].damage_marked(Reader::Outside);
-    assert!(
-        damage_of(wall_a) + damage_of(wall_b) > 6,
-        "reach guard: the X >= 6 swap fired (combined damage {} + {})",
-        damage_of(wall_a),
-        damage_of(wall_b)
+    assert_eq!(
+        (damage_of(wall_a), damage_of(wall_b)),
+        (5, 7),
+        "each wall is dealt its part of twice X, as announced"
     );
 }
 

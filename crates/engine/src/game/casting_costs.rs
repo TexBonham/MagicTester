@@ -12711,7 +12711,10 @@ pub(crate) fn handle_unattach_for_cost(
             state,
             &pending.ability,
             &pending.ability.effect,
-        ) {
+        )
+        .map(|total| {
+            super::casting_targets::announced_division_total(state, &pending.ability, total)
+        }) {
             let targets = super::ability_utils::distribution_targets(&pending.ability);
             state.pending_cast = Some(Box::new(pending));
             return Ok(WaitingFor::DistributeAmong {
@@ -32188,10 +32191,17 @@ fn finalize_mana_payment_with_resume(
                 return Ok(waiting_for);
             }
 
+            // CR 107.3a: the paid X is the X that the division's "if X is …" reads.
+            pending_resumed.ability.chosen_x = Some(x_value);
+            let total = super::casting_targets::announced_division_total(
+                state,
+                &pending_resumed.ability,
+                x_value,
+            );
             state.pending_cast = Some(Box::new(pending_resumed));
             let waiting_for = WaitingFor::DistributeAmong {
                 player,
-                total: x_value,
+                total,
                 targets,
                 unit,
                 scope: crate::types::game_state::DistributionScope::AnnouncedTargets,
@@ -32739,10 +32749,17 @@ pub fn finalize_mana_payment_with_phyrexian_choices(
                 return Ok(waiting_for);
             }
 
+            // CR 107.3a: the paid X is the X that the division's "if X is …" reads.
+            pending_resumed.ability.chosen_x = Some(x_value);
+            let total = super::casting_targets::announced_division_total(
+                state,
+                &pending_resumed.ability,
+                x_value,
+            );
             state.pending_cast = Some(Box::new(pending_resumed));
             let waiting_for = WaitingFor::DistributeAmong {
                 player,
-                total: x_value,
+                total,
                 targets,
                 unit,
                 scope: crate::types::game_state::DistributionScope::AnnouncedTargets,

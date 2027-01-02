@@ -3729,7 +3729,14 @@ fn finalize_standard_search_selection(
         .is_some_and(|continuation| {
             effects::search_continuation_reads_found_set(&continuation.chain)
         });
-    if continuation_consumes_tracked_set {
+    // CR 608.2c: "both cards" are the found one and the one an earlier instruction exiled, so the
+    // found card joins the chain's set. "Those cards" after a search are the found ones alone.
+    let moves_the_chain_set_as_one = state
+        .active_ability_continuation()
+        .is_some_and(|continuation| effects::moves_chain_set_from_any_zone(&continuation.chain));
+    if moves_the_chain_set_as_one {
+        effects::publish_tracked_set(state, chosen.to_vec());
+    } else if continuation_consumes_tracked_set {
         effects::publish_fresh_tracked_set(state, chosen.to_vec());
     }
     let mut has_delivery = false;

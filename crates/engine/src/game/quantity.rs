@@ -5785,8 +5785,22 @@ fn filtered_tracked_set_members(
             // (a reveal, CR 701.20b), so its live characteristics are
             // authoritative and any cached snapshot is an earlier,
             // unrelated departure.
-            let read_live =
-                |oid| crate::game::filter::matches_target_filter(state, oid, filter, filter_ctx);
+            //
+            // CR 702.26b: "for each creature that phased out this way" speaks of
+            // phased-out permanents, so a member that phased out is counted.
+            let read_live = |oid| {
+                if state
+                    .objects
+                    .get(&oid)
+                    .is_some_and(|obj| obj.is_phased_out())
+                {
+                    crate::game::filter::matches_target_filter_including_phased_out(
+                        state, oid, filter, filter_ctx,
+                    )
+                } else {
+                    crate::game::filter::matches_target_filter(state, oid, filter, filter_ctx)
+                }
+            };
             let read_snapshot = |oid, lki, incarnation| {
                 crate::game::filter::matches_target_filter_on_lki_snapshot_for_incarnation(
                     state,

@@ -16,6 +16,8 @@ use engine::types::zones::Zone;
 const CHAIN_OF_VAPOR: &str = "Return target nonland permanent to its owner's hand. Then that permanent's controller may sacrifice a land of their choice. If the player does, they may copy this spell and may choose a new target for that copy.";
 const CHAIN_LIGHTNING: &str = "Chain Lightning deals 3 damage to any target. Then that player or that permanent's controller may pay {R}{R}. If the player does, they may copy this spell and may choose a new target for that copy.";
 const STRING_OF_DISAPPEARANCES: &str = "Return target creature to its owner's hand. Then that creature's controller may pay {U}{U}. If the player does, they may copy this spell and may choose a new target for that copy.";
+const CHAIN_STASIS: &str = "You may tap or untap target creature. Then that creature's controller may pay {2}{U}. If the player does, they may copy this spell and may choose a new target for that copy.";
+const BARROOM_BRAWL: &str = "Target creature you control fights target creature the opponent to your left controls. Then that player may copy this spell and may choose new targets for the copy.";
 const CHAIN_OF_ACID: &str = "Destroy target noncreature permanent. Then that permanent's controller may copy this spell and may choose a new target for that copy.";
 
 fn mana(kind: ManaType, amount: usize) -> Vec<ManaUnit> {
@@ -187,4 +189,75 @@ fn string_of_disappearances_and_chain_of_acid_are_copied_too() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn chain_stasis_is_copied_by_the_player_who_paid() {
+    let mut scenario = GameScenario::new();
+    scenario
+        .at_phase(Phase::PreCombatMain)
+        .with_mana_pool(P1, mana(ManaType::Blue, 3));
+    let giant = scenario.add_creature(P1, "Hill Giant", 3, 3).id();
+    let bear = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let chain = scenario
+        .add_spell_to_hand_from_oracle(P0, "Chain Stasis", true, CHAIN_STASIS)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+
+    runner.cast(chain).target_object(giant).commit();
+    runner.pass_both_players();
+    accept(&mut runner, P0); // taps or untaps
+    runner.act(GameAction::ChooseBranch { index: 0 }).unwrap();
+    assert!(runner.state().objects[&giant].tapped);
+    accept(&mut runner, P1); // pays {2}{U}
+    assert_eq!(runner.state().players[1].mana_pool.total(), 0);
+    accept(&mut runner, P1); // copies
+    retarget_the_copy(&mut runner, P1, TargetRef::Object(bear));
+
+    runner.pass_both_players();
+    accept(&mut runner, P1); // the copy is P1's, so P1 taps or untaps
+    runner.act(GameAction::ChooseBranch { index: 0 }).unwrap();
+    assert!(runner.state().objects[&bear].tapped);
+    assert!(runner.state().stack.is_empty());
+}
+
+#[test]
+fn barroom_brawl_is_copied_by_the_opponent_to_the_left() {
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Ox", 2, 9).id();
+    let theirs = scenario.add_creature(P1, "Hill Giant", 3, 9).id();
+    let brawl = scenario
+        .add_spell_to_hand_from_oracle(P0, "Barroom Brawl", false, BARROOM_BRAWL)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+
+    runner.cast(brawl).target_objects(&[mine, theirs]).commit();
+    for _ in 0..3 {
+        runner.act(GameAction::PassPriority).unwrap();
+    }
+    let damage = |runner: &GameRunner| {
+        [mine, theirs].map(|id| runner.state().objects[&id].damage_marked(Reader::Outside))
+    };
+    assert_eq!(damage(&runner), [3, 2]);
+    accept(&mut runner, P1);
+    for target in [theirs, mine] {
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::CopyRetarget { player: P1, .. }
+            ),
+            "{:?}",
+            runner.state().waiting_for
+        );
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(target)),
+            })
+            .unwrap();
+    }
+    assert_eq!(runner.state().stack.len(), 1);
+    assert_eq!(runner.state().stack[0].controller, P1);
 }

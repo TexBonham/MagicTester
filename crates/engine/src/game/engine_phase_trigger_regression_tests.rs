@@ -3486,7 +3486,8 @@ fn choose_one_of_controller_token_branch_ignores_faced_opponent() {
         Effect::ChooseOneOf {
             chooser: PlayerFilter::Opponent,
             branches: vec![sacrifice_branch, token_branch],
-            kind: ChooseOneOfKind::Ordinary,
+            // CR 701.55a: the opponent faces the choice even without a creature to sacrifice.
+            kind: ChooseOneOfKind::Villainous,
         },
         vec![],
         source_id,

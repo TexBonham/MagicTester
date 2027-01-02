@@ -2474,6 +2474,12 @@ pub(super) fn countless_plural_sacrifice_referent(
                             Some(AnaphorNoun::Type(TypeFilter::Permanent)),
                             tag("permanents"),
                         ),
+                        // "Sacrifice those lands" (Will Riker, First in the Field)
+                        value(Some(AnaphorNoun::Type(TypeFilter::Land)), tag("lands")),
+                        value(
+                            Some(AnaphorNoun::Type(TypeFilter::Artifact)),
+                            tag("artifacts"),
+                        ),
                     )),
                 ),
             )),
@@ -14579,7 +14585,9 @@ pub(super) fn parse_attached_to_declared_referent<'a>(
     ))
 }
 
-/// Detect "target {player,opponent}'s {graveyard,library,hand}" prefixes.
+/// Detect "target {player,opponent}'s {graveyard,library,hand}" prefixes, and the plural behind
+/// "any number of": "target players' graveyards" (Stonespeaker Crystal), one zone for each
+/// player targeted.
 ///
 /// CR 400.12: A zone-targeting effect operates on every card in the named zone.
 /// "target player's" and "target opponent's" are not in the shared `POSSESSIVES`
@@ -14590,7 +14598,12 @@ pub(super) fn parse_attached_to_declared_referent<'a>(
 fn starts_with_target_possessive_zone(rest_lower: &str) -> bool {
     fn inner(i: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
         preceded(
-            alt((tag("target player's "), tag("target opponent's "))),
+            (
+                tag("target "),
+                alt((tag("player"), tag("opponent"))),
+                // "target player's", and "[any number of] target players'"
+                alt((tag("'s "), tag("s' "))),
+            ),
             alt((tag("graveyard"), tag("library"), tag("hand"))),
         )
         .parse(i)

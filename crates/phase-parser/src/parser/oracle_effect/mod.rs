@@ -11739,7 +11739,11 @@ fn try_parse_no_max_hand_size_effect(tp: TextPair<'_>) -> Option<Effect> {
         return None;
     }
 
+    // CR 402.2 + CR 109.5: "you" is the player the effect belongs to, nobody else.
     let mut statics = vec![StaticDefinition::new(StaticMode::NoMaximumHandSize)
+        .affected(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ))
         .description("You have no maximum hand size.".to_string())];
     // CR 611.2 + CR 402.2: the engine carries this effect on an emblem object; like every
     // emblem static it functions from the command zone (CR 114.4).
@@ -14711,6 +14715,10 @@ fn parse_effect_clause_inner_with_damage_context(
             name: "empty".to_string(),
             description: None,
         });
+    }
+
+    if let Some(clause) = try_parse_targeted_players_emblem(text) {
+        return clause;
     }
 
     let lower = text.to_ascii_lowercase();
@@ -31384,6 +31392,9 @@ fn try_parse_compound_subject_each(
     if !rewrite_recipient_chain(&mut half_b, &second_filter) {
         return None;
     }
+    if names_a_described_population(&second_filter) {
+        broadcast_instead_of_targeting(&mut half_b);
+    }
 
     // Compose: Half A is the top-level effect; Half B is its sub_ability.
     // The runtime `resolve_ability_chain` walks parent → sub_ability in
@@ -31779,6 +31790,43 @@ fn rewrite_recipient_chain(def: &mut AbilityDefinition, filter: &TargetFilter) -
         cursor = node.sub_ability.as_deref_mut();
     }
     true
+}
+
+/// CR 115.10a: whether a second subject of [`parse_compound_subject_prefix`] is a described group
+/// ("Drakes you control", "other creatures you control that share a creature type with it") and not
+/// a player or one object. Only the group forms name an object type.
+fn names_a_described_population(second: &TargetFilter) -> bool {
+    match second {
+        TargetFilter::Typed(typed) => !typed.type_filters.is_empty(),
+        TargetFilter::Or { filters } => filters.iter().all(names_a_described_population),
+        _ => false,
+    }
+}
+
+/// CR 115.10a + CR 611.2c: turns each link of the half of a described group into its mass form.
+/// Nothing is announced for "Alandra and Drakes you control each get +X/+X": every Drake gets it,
+/// and with no Drake Alandra still does.
+fn broadcast_instead_of_targeting(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(link) = next {
+        match &mut *link.effect {
+            Effect::Pump {
+                power,
+                toughness,
+                target,
+            } => {
+                *link.effect = Effect::PumpAll {
+                    power: power.clone(),
+                    toughness: toughness.clone(),
+                    target: target.clone(),
+                }
+            }
+            // The statics' own `affected` holds the group (`rewrite_recipient_on_link`).
+            Effect::GenericEffect { target, .. } => *target = None,
+            _ => {}
+        }
+        next = link.sub_ability.as_deref_mut();
+    }
 }
 
 /// CR 109.5 + CR 115.1: Rewrite one link's recipient (`TargetFilter`-typed
@@ -42357,7 +42405,42 @@ fn try_parse_emblem_creation(lower: &str, original: &str) -> Option<Effect> {
         )
         .parse(i)
     })?;
+    parse_emblem_abilities(rest, original)
+}
 
+/// CR 114.2 + CR 601.2c: "Target opponent gets an emblem with "Whenever a player draws a card, you
+/// lose 2 life."" (Ob Nixilis Reignited): the ability targets the player, and the emblem comes into
+/// that player's command zone. It is theirs, so its "you" is that player.
+fn try_parse_targeted_players_emblem(original: &str) -> Option<ParsedEffectClause> {
+    let lower = original.to_lowercase();
+    let (target, rest) = nom_on_lower(original, &lower, |i| {
+        delimited(
+            tag("target "),
+            alt((
+                value(TargetFilter::Player, tag("player")),
+                value(
+                    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                    tag("opponent"),
+                ),
+            )),
+            tag(" gets an emblem with "),
+        )
+        .parse(i)
+    })?;
+    let emblem = parse_emblem_abilities(rest, original)?;
+    if matches!(emblem, Effect::Unimplemented { .. }) {
+        return Some(parsed_clause(emblem));
+    }
+    let mut theirs = AbilityDefinition::new(AbilityKind::Spell, emblem);
+    theirs.player_scope = Some(PlayerFilter::TargetPlayer);
+    let mut clause = parsed_clause(Effect::TargetOnly { target });
+    clause.sub_ability = Some(Box::new(theirs));
+    Some(clause)
+}
+
+/// CR 114.1: the quoted abilities behind "an emblem with ". `original` is the whole clause, for
+/// the gap an unread ability leaves.
+fn parse_emblem_abilities(rest: &str, original: &str) -> Option<Effect> {
     let clauses: Vec<&str> = if let Ok((_, extracted)) = parse_emblem_quoted_clauses(rest.trim()) {
         extracted
     } else {

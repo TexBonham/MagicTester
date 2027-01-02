@@ -334,11 +334,15 @@ fn take_the_bait_on_an_opponents_turn_adds_a_combat_to_that_turn() {
         outcome.events().iter().any(|event| matches!(
             event,
             GameEvent::EffectResolved {
-                kind: EffectKind::Goad,
+                kind: EffectKind::GoadAll,
                 ..
             }
         )),
         "the goad clause resolved"
+    );
+    assert!(
+        runner.state().objects[&attacker].goaded_by.contains(&P1),
+        "Take the Bait goaded the attacker it untapped"
     );
     assert!(
         resolved_additional_phase(outcome.events()),

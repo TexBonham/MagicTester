@@ -692,10 +692,8 @@ fn donate_retarget_slots_derive_both_recipient_and_object() {
 /// (the naive gate trap: its pre-normalization shape is identical to a
 /// declared `Typed{Opponent}`), and the 1v1 end-to-end handoff still works.
 /// The Goad node RUNS (`EffectResolved{Goad}` present — the paired positive
-/// for R17's absence assert, proving the instrument observes Goad runs) but
-/// goads nothing: `goaded_by` stays empty (pre-existing `goad_targets` no-op).
-/// Green at base and after the fix; red only if the untargeted normalization
-/// is reverted while the gate stands.
+/// for R17's absence assert, proving the instrument observes Goad runs) and
+/// goads the lent Vislor for its former controller ("If you do, it's goaded").
 #[test]
 fn vislor_untargeted_recipient_claims_no_slot() {
     // Structural half: the parsed ETB trigger resolves to zero slots.
@@ -732,8 +730,7 @@ fn vislor_untargeted_recipient_claims_no_slot() {
     );
 
     // End-to-end half: 1v1, cast from hand so the ETB fires. No target prompt
-    // appears; accepting hands Vislor to P1. The Goad node runs (its event is
-    // present) but goads nothing (pre-existing no-op, documented not fixed).
+    // appears; accepting hands Vislor to P1, goaded by the player who lent it.
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let vislor = scenario
@@ -753,8 +750,8 @@ fn vislor_untargeted_recipient_claims_no_slot() {
         "the 1v1 stream runs GiveControl then Goad (R17's paired positive): {kinds:?}"
     );
     assert!(
-        runner.state().objects[&vislor].goaded_by.is_empty(),
-        "pre-existing goad_targets no-op: the Goad node runs but goads nothing"
+        runner.state().objects[&vislor].goaded_by.contains(&P0),
+        "\"If you do, it's goaded\": the lent Vislor is goaded by P0"
     );
     assert_priority_and_empty_stack(&runner, "R5");
 }

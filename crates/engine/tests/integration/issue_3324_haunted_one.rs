@@ -54,15 +54,17 @@ fn haunted_one_static_grants_compound_subject_trigger() {
     );
 
     let tail = execute.sub_ability.as_ref().expect("compound-subject tail");
-    let tail_target = match &*tail.effect {
-        Effect::GenericEffect {
-            target: Some(t), ..
-        }
-        | Effect::Pump { target: t, .. } => t,
-        other => panic!("expected tail with recipient filter, got {other:?}"),
+    // CR 115.10a: the others are a described group, so the tail announces no target.
+    let Effect::GenericEffect {
+        target: None,
+        static_abilities,
+        ..
+    } = &*tail.effect
+    else {
+        panic!("expected an untargeted tail, got {:?}", tail.effect);
     };
-    let TargetFilter::Typed(tf) = tail_target else {
-        panic!("expected typed tail filter, got {tail_target:?}");
+    let Some(TargetFilter::Typed(tf)) = &static_abilities[0].affected else {
+        panic!("expected a typed group, got {static_abilities:?}");
     };
     assert!(tf.properties.contains(&FilterProp::Another));
     assert!(tf.properties.iter().any(|p| matches!(

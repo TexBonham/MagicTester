@@ -79468,15 +79468,17 @@ fn compound_subject_each_other_creatures_share_commander_type() {
         other => panic!("expected head with SelfRef recipient, got {other:?}"),
     }
     let tail = clause.sub_ability.as_ref().expect("tail link");
-    let tail_target = match &*tail.effect {
-        Effect::GenericEffect {
-            target: Some(t), ..
-        }
-        | Effect::Pump { target: t, .. } => t.clone(),
-        other => panic!("expected tail GenericEffect/Pump, got {other:?}"),
+    // CR 115.10a: the others are a described group, so the tail announces no target.
+    let Effect::GenericEffect {
+        target: None,
+        static_abilities,
+        ..
+    } = &*tail.effect
+    else {
+        panic!("expected an untargeted tail, got {:?}", tail.effect);
     };
-    let TargetFilter::Typed(tf) = tail_target else {
-        panic!("expected typed tail filter, got {tail_target:?}");
+    let Some(TargetFilter::Typed(tf)) = &static_abilities[0].affected else {
+        panic!("expected a typed group, got {static_abilities:?}");
     };
     assert!(tf.properties.contains(&FilterProp::Another));
     assert!(tf.properties.iter().any(|p| matches!(
@@ -113294,10 +113296,10 @@ fn synthetic_leading_duration_choice_grant_is_end_of_turn() {
     }
 }
 
-/// The deferred-parser flag: Ob Nixilis's emblem fallback keeps its current
-/// shape — a pure trigger grant with no stamped duration — byte-identically.
+/// CR 114.2: the targeted opponent gets an emblem, which is theirs: the ability announces the
+/// player, and the emblem is created for that player.
 #[test]
-fn ob_nixilis_emblem_fallback_grant_unchanged() {
+fn ob_nixilis_gives_the_targeted_opponent_an_emblem() {
     let parsed = parse_oracle_text(
         "[−8]: Target opponent gets an emblem with \"Whenever a player draws a card, you lose 2 life.\"",
         "Ob Nixilis Reignited",
@@ -113305,34 +113307,26 @@ fn ob_nixilis_emblem_fallback_grant_unchanged() {
         &boon_strings(&["Planeswalker"]),
         &boon_strings(&["Nixilis"]),
     );
-    let mut found = 0;
-    let mut defs = Vec::new();
-    collect_parsed_roots(&parsed, false, &mut defs);
-    for def in defs {
-        if let Effect::GenericEffect {
-            static_abilities,
-            duration,
-            ..
-        } = def.effect.as_ref()
-        {
-            if static_abilities.len() == 1
-                && static_abilities[0]
-                    .modifications
-                    .iter()
-                    .all(|modification| {
-                        matches!(modification, ContinuousModification::GrantTrigger { .. })
-                    })
-                && !static_abilities[0].modifications.is_empty()
-            {
-                found += 1;
-                assert_eq!(
-                    *duration, None,
-                    "the emblem-fallback grant keeps its legacy shape: {parsed:#?}"
-                );
-            }
-        }
-    }
-    assert_eq!(found, 1, "one pure trigger-grant node: {parsed:#?}");
+    let [ability] = parsed.abilities.as_slice() else {
+        panic!("one ability: {parsed:#?}");
+    };
+    assert!(
+        matches!(
+            &*ability.effect,
+            Effect::TargetOnly {
+                target: TargetFilter::Typed(typed),
+            } if typed.type_filters.is_empty() && typed.controller == Some(ControllerRef::Opponent)
+        ),
+        "{parsed:#?}"
+    );
+    let theirs = ability.sub_ability.as_deref().expect("the emblem");
+    assert_eq!(theirs.player_scope, Some(PlayerFilter::TargetPlayer));
+    let Effect::CreateEmblem { triggers, .. } = &*theirs.effect else {
+        panic!("an emblem: {parsed:#?}");
+    };
+    assert_eq!(triggers.len(), 1);
+    assert_eq!(triggers[0].mode, TriggerMode::Drawn);
+    assert_eq!(triggers[0].trigger_zones, [Zone::Command]);
 }
 
 /// The deferred-parser flag: Putrefying Rotboar's `perpetually` is dropped by

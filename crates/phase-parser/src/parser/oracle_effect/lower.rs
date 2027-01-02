@@ -380,6 +380,10 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     ///     the signal for THIS leg only)          (Lulu, The Fifth Doctor)
     ///   * `PumpAll`       -> `pump::pump_all_affected_objects` (issue #6857)
     ///   * `GenericEffect` -> filter re-enumeration            (issue #6682)
+    ///   * `GainControlAll`, mass `SetTapState` -> the population selected before
+    ///     acting: "Gain control of all creatures. Untap them." and "Untap all
+    ///     creatures and gain control of them" are about every one of them, also
+    ///     about those that changed nothing (Mob Rule's and Insurrection's rulings)
     ///
     /// The broadcast test is `is_broadcast_population_filter`, NOT the
     /// runtime's `generic_effect_affected_uses_inherited_targets`: the latter
@@ -387,9 +391,14 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
     /// grants whose `SelfRef`/`ParentTarget` tail is already correct.
     fn is_population_publisher(effect: &Effect) -> bool {
         match effect {
-            Effect::PutCounterAll { target, .. } | Effect::PumpAll { target, .. } => {
-                is_broadcast_population_filter(target)
-            }
+            Effect::PutCounterAll { target, .. }
+            | Effect::PumpAll { target, .. }
+            | Effect::GainControlAll { target }
+            | Effect::SetTapState {
+                target,
+                scope: EffectScope::All,
+                ..
+            } => is_broadcast_population_filter(target),
             // Same authority the runtime publish arm selects with, so a head can
             // never be routed here and then declined there (or vice versa).
             Effect::GenericEffect {
@@ -399,6 +408,46 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             } => generic_effect_population_filter(target.as_ref(), static_abilities)
                 .is_some_and(is_broadcast_population_filter),
             _ => false,
+        }
+    }
+
+    /// "… and gain control of them" (Insurrection), "… and goad them" (Take the
+    /// Bait), "those creatures phase out" (Out of Time): these single forms act on
+    /// announced targets, and the population has none.
+    fn name_population_instead_of_target(effect: &mut Effect) {
+        let population = TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        };
+        match effect {
+            Effect::GainControl {
+                target: TargetFilter::ParentTarget,
+            } => *effect = Effect::GainControlAll { target: population },
+            Effect::Goad {
+                target: TargetFilter::ParentTarget,
+            } => *effect = Effect::GoadAll { target: population },
+            Effect::PhaseOut {
+                target: target @ TargetFilter::ParentTarget,
+                scope,
+            } => {
+                *target = population;
+                *scope = EffectScope::All;
+            }
+            // "Each creature with mana value X or less loses all abilities until end of
+            // turn. Destroy those creatures." (Day of Black Sun)
+            Effect::Destroy {
+                target:
+                    TargetFilter::ParentTarget
+                    | TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                cant_regenerate,
+            } => {
+                *effect = Effect::DestroyAll {
+                    target: population,
+                    cant_regenerate: *cant_regenerate,
+                }
+            }
+            _ => {}
         }
     }
 
@@ -424,7 +473,20 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
             }
         };
         if let Some(sub) = def.sub_ability.as_deref_mut() {
+            // "… then an opponent gains control of them" (Rohgahh of Kher Keep) and
+            // "each opponent gains control of …" aren't about you.
+            let somebody_else_is_named = sub.player_scope.is_some()
+                || matches!(
+                    &*def.effect,
+                    Effect::Choose {
+                        choice_type: ChoiceType::Opponent { .. },
+                        ..
+                    }
+                );
             if active_population {
+                if !somebody_else_is_named {
+                    name_population_instead_of_target(&mut sub.effect);
+                }
                 if let Effect::SetTapState {
                     target,
                     scope: EffectScope::Single,
@@ -466,6 +528,188 @@ pub(super) fn patch_population_head_tap_anaphor(def: &mut AbilityDefinition) {
         }
     }
     walk(def, false, false);
+}
+
+/// CR 608.2c + CR 707.10: "Then that creature's controller may pay {2}{U}. If the player does, they
+/// may copy this spell" (Chain Stasis): who paid is who may copy. The payment is scoped to that
+/// player, the copy names them itself, so that it doesn't matter what the spell asked in between.
+pub(super) fn let_the_payer_copy_this_spell(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(node) = next {
+        let paid_by_the_targets_controller =
+            node.optional && node.player_scope == Some(PlayerFilter::ParentObjectTargetController);
+        if let Some(copy) = node.sub_ability.as_deref_mut().filter(|copy| {
+            paid_by_the_targets_controller
+                && copy.optional
+                && copy.player_scope.is_none()
+                && copy.optional_player.is_none()
+                && matches!(
+                    copy.condition,
+                    Some(AbilityCondition::EffectOutcome {
+                        signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+                        ..
+                    })
+                )
+                && matches!(
+                    &*copy.effect,
+                    Effect::CopySpell {
+                        target: TargetFilter::SelfRef,
+                        ..
+                    }
+                )
+        }) {
+            copy.optional_player = Some(TargetFilter::ParentTargetController);
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 701.20e + CR 608.2c: "Look at the top twenty cards of your library. You may reveal up to two
+/// creature cards from among them. If this spell was bargained, put the revealed cards onto the
+/// battlefield. Otherwise, put the revealed cards into your hand." (Thunderous Debut). The next
+/// sentences move the revealed cards from the library, where a look leaves them, and none names the
+/// other cards, so those stay in the library too.
+pub(super) fn keep_a_look_in_the_library(def: &mut AbilityDefinition) {
+    fn moves_the_revealed_cards(node: &AbilityDefinition) -> bool {
+        matches!(
+            &*node.effect,
+            Effect::ChangeZoneAll {
+                origin: None | Some(Zone::Exile),
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        )
+    }
+
+    let mut next = Some(def);
+    while let Some(node) = next {
+        if let Effect::Dig {
+            keep_count: Some(1..),
+            destination: None,
+            rest_destination: None,
+            rest_split_top_count: None,
+            rest_remainder,
+            ..
+        } = &mut *node.effect
+        {
+            if let Some(then) = node.sub_ability.as_deref_mut().filter(|then| {
+                moves_the_revealed_cards(then)
+                    && then
+                        .else_ability
+                        .as_deref()
+                        .is_none_or(moves_the_revealed_cards)
+            }) {
+                *rest_remainder = crate::types::ability::DigRestRemainder::StayInLibrary;
+                for step in [
+                    Some(&mut *then.effect),
+                    then.else_ability
+                        .as_deref_mut()
+                        .map(|other| &mut *other.effect),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if let Effect::ChangeZoneAll { origin, .. } = step {
+                        *origin = None;
+                    }
+                }
+            }
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 400.12 + CR 601.2c: "Exile any number of target players' graveyards" (Stonespeaker Crystal).
+/// A mass move of a zone's cards announces one player, so the players are announced first, and each
+/// one's zone is then moved.
+pub(super) fn announce_the_owners_of_moved_zones(def: &mut AbilityDefinition) {
+    let mut next = Some(def);
+    while let Some(node) = next {
+        let owner = match &*node.effect {
+            Effect::ChangeZoneAll { target, .. }
+                if node.multi_target.is_some() && target.denotes_player_target() =>
+            {
+                Some(target.clone())
+            }
+            _ => None,
+        };
+        if let Some(target) = owner {
+            let mut zone_move = std::mem::replace(&mut *node.effect, Effect::TargetOnly { target });
+            if let Effect::ChangeZoneAll { target, .. } = &mut zone_move {
+                *target = TargetFilter::ParentTarget;
+            }
+            let mut each_zone = AbilityDefinition::new(node.kind, zone_move);
+            each_zone.sub_ability = node.sub_ability.take();
+            node.sub_ability = Some(Box::new(each_zone));
+        }
+        next = node.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c: "Exile up to one target creature you own, then search your library for a basic land
+/// card. Put both cards onto the battlefield under your control". The clause is read once as the
+/// search's own "put it" and once as the return of the exiled card, but it is one instruction: its
+/// ruling says that the land and the creature enter at the same time. So it becomes one move of the
+/// chain's set, from wherever its members are; the search adds the found card to that set.
+pub(super) fn fold_move_of_exiled_and_found_card(def: &mut AbilityDefinition) {
+    /// The same way in: nothing but the destination and whose control it is.
+    fn is_the_same_plain_entry(found: &Effect, exiled: &Effect) -> bool {
+        let Effect::ChangeZone {
+            origin: Some(Zone::Library),
+            destination: Zone::Battlefield,
+            target: TargetFilter::Any,
+            enters_under: found_under,
+            enter_tapped: found_tapped,
+            enters_attacking: false,
+            enter_transformed: false,
+            enter_with_counters,
+            conditional_enter_with_counters,
+            face_down_profile: None,
+            enters_modified_if: None,
+            ..
+        } = found
+        else {
+            return false;
+        };
+        enter_with_counters.is_empty()
+            && conditional_enter_with_counters.is_empty()
+            && matches!(exiled, Effect::ChangeZoneAll {
+                origin: Some(Zone::Exile),
+                destination: Zone::Battlefield,
+                target: TargetFilter::TrackedSet { .. },
+                enters_under,
+                enter_tapped,
+                enters_attacking: false,
+                ..
+            } if enters_under == found_under && enter_tapped == found_tapped)
+    }
+
+    let mut an_exile_came_first = false;
+    let mut next = Some(def);
+    while let Some(node) = next {
+        if an_exile_came_first && matches!(&*node.effect, Effect::SearchLibrary { .. }) {
+            let both = node.sub_ability.as_deref().is_some_and(|found| {
+                found
+                    .sub_ability
+                    .as_deref()
+                    .is_some_and(|exiled| is_the_same_plain_entry(&found.effect, &exiled.effect))
+            });
+            if both {
+                node.sub_ability = node
+                    .sub_ability
+                    .take()
+                    .and_then(|found| found.sub_ability)
+                    .map(|mut both| {
+                        if let Effect::ChangeZoneAll { origin, .. } = &mut *both.effect {
+                            *origin = None;
+                        }
+                        both
+                    });
+            }
+        }
+        an_exile_came_first |= super::is_exile_effect(&node.effect);
+        next = node.sub_ability.as_deref_mut();
+    }
 }
 
 /// CR 608.2c: After a "choose a card …" interactive selection, the chained
@@ -5579,6 +5823,17 @@ pub(super) fn bind_plural_sacrifice(
             });
         creator
     });
+    // CR 701.20a: a reveal that puts what it found onto the battlefield publishes it, too.
+    let publishes_a_set = |effect: &Effect| {
+        super::publishes_aggregate_set_from_resolution(effect)
+            || matches!(
+                effect,
+                Effect::RevealUntil {
+                    kept_destination: Zone::Battlefield,
+                    ..
+                }
+            )
+    };
     let nearest_producer = nested_creator.or_else(|| {
         prior_defs
             .iter()
@@ -5586,7 +5841,7 @@ pub(super) fn bind_plural_sacrifice(
             .map(|def| def.effect.as_ref())
             .find(|effect| {
                 publishes_chain_created_referent(effect)
-                    || super::publishes_aggregate_set_from_resolution(effect)
+                    || publishes_a_set(effect)
                     || matches!(
                         effect,
                         Effect::PumpAll { .. }
@@ -5599,17 +5854,13 @@ pub(super) fn bind_plural_sacrifice(
     let Some(producer) = nearest_producer else {
         return;
     };
-    // CR 603.7c: a folded named copy batch publishes the entire committed
-    // cohort through LastCreated, which pins its incarnations at installation.
+    // CR 603.7c + CR 608.2c: "those tokens" are all the copies this instruction made, one for each
+    // player (a folded named batch), one for each token (Redoubled Stormsinger) or one for each
+    // repetition (Foggy Swamp Visions). `LastCreated` names the whole batch and pins its
+    // incarnations at installation; the chain's set may hold what the batch copied, too.
     if *uses_tracked_set
         && nested_creator.is_none()
-        && matches!(
-            producer,
-            Effect::CopyTokenOf {
-                attack_destination: crate::types::ability::TokenAttackDestination::EachPlayer { .. },
-                ..
-            }
-        )
+        && matches!(producer, Effect::CopyTokenOf { .. })
         && matches!(target, TargetFilter::TrackedSet { .. })
     {
         *target = TargetFilter::LastCreated;
@@ -5617,15 +5868,32 @@ pub(super) fn bind_plural_sacrifice(
         def.effect.refresh_delayed_creation_demand(None);
         return;
     }
-    // Populate and other copy batches routed through a tracked set are outside
-    // the admitted cleanup class.
+    // CR 608.2c: "those creatures" / "those lands" are everything the one publishing instruction
+    // put onto the battlefield (Wake the Dead; Will Riker, First in the Field). Populate and other
+    // batches routed through a tracked set are outside the admitted cleanup class.
     if matches!(target, TargetFilter::TrackedSet { .. }) {
+        let puts_permanents_onto_the_battlefield = matches!(
+            producer,
+            Effect::Token { .. }
+                | Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+                | Effect::ChangeZoneAll {
+                    destination: Zone::Battlefield,
+                    ..
+                }
+                | Effect::RevealUntil {
+                    kept_destination: Zone::Battlefield,
+                    ..
+                }
+        );
         if *uses_tracked_set
-            && matches!(producer, Effect::Token { .. })
+            && puts_permanents_onto_the_battlefield
             && nested_creator.is_none()
             && prior_defs
                 .iter()
-                .filter(|def| super::publishes_aggregate_set_from_resolution(&def.effect))
+                .filter(|def| publishes_a_set(&def.effect))
                 .count()
                 == 1
         {

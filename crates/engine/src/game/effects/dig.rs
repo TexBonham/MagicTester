@@ -365,18 +365,14 @@ pub(super) fn resolve_with_look(
         None
     };
     state.set_waiting_for(WaitingFor::DigChoice {
-        mode: match kept_visibility(ability) {
-            DigKeptVisibility::Revealed => DigChoiceMode::RevealKept,
-            DigKeptVisibility::AsLooked => dig_choice_mode(
-                &filter,
-                kept_dest,
-                rest_dest,
-                keep_count,
-                cards.len(),
-                is_up_to,
-                constraint.as_ref(),
-            ),
-        },
+        mode: dig_choice_mode(
+            kept_visibility(ability),
+            &filter,
+            kept_dest,
+            rest_dest,
+            keep_count == cards.len() && !is_up_to,
+            constraint.as_ref(),
+        ),
         player: ability.controller,
         library_owner,
         selectable_cards,
@@ -462,20 +458,21 @@ pub(crate) fn reveal_kept_cards(
 // CR 401.4 + CR 608.2c: an unrestricted, mandatory full pile going back
 // on top only needs its order. The unrestricted filter also makes this mode
 // safe to disclose, since it conveys nothing about the hidden cards.
+// CR 701.20e: cards that are revealed when taken have a mode of their own.
 fn dig_choice_mode(
+    visibility: DigKeptVisibility,
     filter: &TargetFilter,
     kept_destination: Option<Zone>,
     rest_destination: Option<Zone>,
-    keep_count: usize,
-    pile_size: usize,
-    up_to: bool,
+    keeps_the_whole_pile: bool,
     constraint: Option<&ChooseFromZoneConstraint>,
 ) -> DigChoiceMode {
-    if matches!(filter, TargetFilter::Any)
+    if matches!(visibility, DigKeptVisibility::Revealed) {
+        DigChoiceMode::RevealKept
+    } else if matches!(filter, TargetFilter::Any)
         && kept_destination == Some(Zone::Library)
         && rest_destination == Some(Zone::Library)
-        && keep_count == pile_size
-        && !up_to
+        && keeps_the_whole_pile
         && constraint.is_none()
     {
         DigChoiceMode::ReorderAllToLibraryTop
@@ -866,18 +863,14 @@ fn resolve_from_prior_look(
     };
 
     state.set_waiting_for(WaitingFor::DigChoice {
-        mode: match kept_visibility(ability) {
-            DigKeptVisibility::Revealed => DigChoiceMode::RevealKept,
-            DigKeptVisibility::AsLooked => dig_choice_mode(
-                &filter,
-                kept_dest,
-                rest_dest,
-                keep_count,
-                cards.len(),
-                is_up_to,
-                constraint.as_ref(),
-            ),
-        },
+        mode: dig_choice_mode(
+            kept_visibility(ability),
+            &filter,
+            kept_dest,
+            rest_dest,
+            keep_count == cards.len() && !is_up_to,
+            constraint.as_ref(),
+        ),
         player: ability.controller,
         library_owner,
         selectable_cards,

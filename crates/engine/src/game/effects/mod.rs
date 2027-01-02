@@ -492,6 +492,12 @@ fn selection_before_resolution(state: &GameState, ability: &ResolvedAbility) -> 
             scope: EffectScope::All,
             ..
         } => tap_untap::mass_tap_state_selection(state, ability, target),
+        // "Mob Rule can affect creatures you already control [...]. It will untap them if
+        // applicable and give them haste" (its ruling): a creature that doesn't change hands
+        // emits no event, and is meant all the same.
+        Effect::GainControlAll { target } => {
+            gain_control::mass_control_population(state, ability, target)
+        }
         Effect::RemoveFromCombat {
             target,
             scope: EffectScope::All,
@@ -20459,10 +20465,10 @@ fn node_or_branch_references_tracked_set(
 /// position, including the runtime value of a `GenericEffect` continuous
 /// modification. Walks all quantity fields without enumerating variants. A
 /// filter is asked on every axis (`filter_consumes_tracked_set`) except
-/// `PutCounterAll`'s, which is asked only whether it names the set. Filters are
-/// seen through `Effect::target_filter()`; a mass effect whose population that
-/// accessor hides is seen only if it has its own arm below, and not every such
-/// effect has one (`DamageAll`, `DestroyAll` and `GainControlAll` do not).
+/// `PutCounterAll`'s and `DestroyAll`'s, which are asked only whether they name
+/// the set. Filters are seen through `Effect::target_filter()`; a mass effect
+/// whose population that accessor hides is seen only if it has its own arm below,
+/// and not every such effect has one (`DamageAll` and `GainControlAll` do not).
 fn effect_references_tracked_set(effect: &Effect) -> bool {
     // Quantity positions — `Effect::for_each_quantity_expr` is the exhaustive
     // authority over EVERY `QuantityExpr` an effect carries, including the
@@ -20536,6 +20542,14 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     }
     if let Effect::GoadAll { target } = effect {
         if filter_consumes_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 608.2c: "Destroy those creatures" after a mass instruction names that
+    // instruction's creatures. Only a filter that is the set itself: one that
+    // merely mentions it is left as it was.
+    if let Effect::DestroyAll { target, .. } = effect {
+        if filter_references_tracked_set(target) {
             return true;
         }
     }
@@ -20682,6 +20696,21 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
 /// antecedent in the corpus.
 pub(crate) fn search_continuation_reads_found_set(continuation: &ResolvedAbility) -> bool {
     chain_references_tracked_set(continuation) || chain_die_table_reads_tracked_set(continuation)
+}
+
+/// CR 608.2c: whether `node` puts the chain's whole set onto the battlefield, each member from
+/// the zone it is in ("Put both cards onto the battlefield": an exiled and a found one). A search
+/// in front of it adds what it found to the set.
+pub(crate) fn moves_chain_set_from_any_zone(node: &ResolvedAbility) -> bool {
+    matches!(
+        &node.effect,
+        Effect::ChangeZoneAll {
+            origin: None,
+            destination: Zone::Battlefield,
+            target: TargetFilter::TrackedSet { .. },
+            ..
+        }
+    )
 }
 
 /// CR 706.3b + CR 700.2: does this node, or any later node of its chain before
@@ -24414,6 +24443,9 @@ fn pin_parked_mass_pump_to_chain_set(
 /// library for a basic land card and put it onto the battlefield. Then each player
 /// who searched their library this way shuffles." (From the Ashes). Those steps
 /// belong to each repetition and stay.
+///
+/// CR 608.2c: and the same for a "for each" repeat that asks nothing
+/// ([`sentence_after_for_each`]).
 fn strip_sibling_tail_before_last_member(
     ability: &mut ResolvedAbility,
     iteration: usize,
@@ -24422,8 +24454,8 @@ fn strip_sibling_tail_before_last_member(
     let asks_for_each_published_member = ability.unless_pay.is_some()
         || (ability.optional && ability.context.parent_target_iteration_members.is_some());
     if iteration + 1 >= total_iterations
-        || !asks_for_each_published_member
-        || sentence_after_question(ability).is_none()
+        || !((asks_for_each_published_member && sentence_after_question(ability).is_some())
+            || sentence_after_for_each(ability).is_some())
     {
         return;
     }
@@ -24439,6 +24471,25 @@ fn strip_sibling_tail_before_last_member(
             .expect("the loop's condition found a step");
     }
     last_step.sub_ability = None;
+}
+
+/// CR 608.2c: the sentence after "For each <thing>, do A and B." ("Then each player draws a card.",
+/// Selvala, Explorer Returned). The repetition covers its own sentence only, so the next one is
+/// performed once, however often the first was, zero times included. `None` for "repeat this
+/// process" (the process is everything printed before it), for a next sentence that reads this
+/// repetition's answer or object, and where the first step is a sentence of its own (the callers
+/// keep those rules).
+fn sentence_after_for_each(ability: &ResolvedAbility) -> Option<&ResolvedAbility> {
+    let has_steps = ability
+        .sub_ability
+        .as_deref()
+        .is_some_and(|step| !starts_independent_instruction(step));
+    if ability.repeat_timing != crate::types::ability::RepeatForTiming::SimultaneousInstances
+        || !has_steps
+    {
+        return None;
+    }
+    sentence_after_question(ability).filter(|sentence| !effect_refs_parent_target(&sentence.effect))
 }
 
 /// The next sentence after `ability` and its own steps, unless it reads the answer
@@ -25557,6 +25608,10 @@ fn optional_instruction_is_infeasible(
             let effective = hydrate_event_context_targets(state, ability);
             tap_untap::optional_named_tap_is_infeasible(state, effective.as_ref(), target)
         }
+        // CR 608.2d: "you may <A> or <B>" offers nothing when neither can be done.
+        Effect::ChooseOneOf { .. } => choose_one_of::every_option_is_impossible(state, ability),
+        // CR 702.110a + CR 608.2d: with nothing to sacrifice, exploiting isn't offered.
+        Effect::Exploit { .. } => exploit::is_infeasible(state, ability),
         // CR 118.3 + CR 119.4 + CR 608.2d: a player without the resources can't pay, so an
         // unaffordable optional payment is an impossible option and is never offered.
         // CR 608.2g + CR 118.12: a mana payment is not shown impossible while the
@@ -30715,6 +30770,143 @@ fn should_collect_player_scope_sacrifice_choices(ability: &ResolvedAbility) -> b
         && ability.declares_return_result.is_none()
 }
 
+/// "Sacrifice a <filter>" for `ability`'s controller, read on `ability`'s own source and context.
+fn one_sacrifice_template(ability: &ResolvedAbility, filter: &TargetFilter) -> ResolvedAbility {
+    let mut template = ability.clone();
+    template.effect = Effect::Sacrifice {
+        target: filter.clone(),
+        count: QuantityExpr::Fixed { value: 1 }.into(),
+        min_count: 0,
+    };
+    template.sub_ability = None;
+    template.optional = false;
+    template
+}
+
+/// CR 608.2d + CR 701.21a: whether `ability`'s controller has a permanent of `filter` that they
+/// can sacrifice.
+pub(super) fn has_one_to_sacrifice(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+) -> bool {
+    !matches!(
+        player_scope_sacrifice_step(
+            state,
+            &one_sacrifice_template(ability, filter),
+            ability.controller,
+            ability.controller,
+            &HashSet::new(),
+        ),
+        PlayerScopeSacrificeStep::Noop
+    )
+}
+
+/// CR 608.2d + CR 701.21a: `ability`'s controller chooses one permanent of `filter` as the ability
+/// resolves and sacrifices it. `completion` is what follows the sacrifice, also behind the
+/// choice and behind a replacement choice.
+pub(super) fn choose_one_to_sacrifice(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    completion: PendingPlayerScopeSacrificeCompletion,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let template = one_sacrifice_template(ability, filter);
+    let player = ability.controller;
+    let selections =
+        match player_scope_sacrifice_step(state, &template, player, player, &HashSet::new()) {
+            PlayerScopeSacrificeStep::Noop => Vec::new(),
+            PlayerScopeSacrificeStep::Auto { player, cards } => vec![(player, cards)],
+            PlayerScopeSacrificeStep::Prompt(prompt) => {
+                let source_id = template.source_id;
+                state.pending_player_scope_sacrifice_choice =
+                    Some(PendingPlayerScopeSacrificeChoice {
+                        ability: Box::new(template),
+                        remaining_players: Vec::new(),
+                        selections: Vec::new(),
+                        completion,
+                        // CR 608.2c: bind the carrier to the resolution that wrote it.
+                        resolving_entry: state.resolving_stack_entry.as_ref().map(|entry| entry.id),
+                    });
+                set_player_scope_sacrifice_waiting_for(state, prompt, source_id);
+                return Ok(());
+            }
+        };
+    perform_collected_player_scope_sacrifices_with_completion(
+        state,
+        ability.source_id,
+        player,
+        selections,
+        completion,
+        events,
+    )?;
+    Ok(())
+}
+
+/// CR 101.4 + CR 608.2c: "Each player sacrifices a creature or planeswalker of their choice. Each
+/// player who can't discards a card." (Plaguecrafter): the sacrifice alone, which can then be
+/// collected for all players, and the rider of the seats that can't, without the gate that
+/// says so. `None` for any other shape.
+fn split_rider_for_seats_that_cannot(
+    template: &ResolvedAbility,
+) -> Option<(ResolvedAbility, ResolvedAbility)> {
+    let rider = template.sub_ability.as_deref()?;
+    let condition = without_cannot_gate(rider.condition.as_ref()?)?;
+    if rider.sub_ability.is_some() || rider.else_ability.is_some() {
+        return None;
+    }
+    let mut sacrifice = template.clone();
+    sacrifice.sub_ability = None;
+    let mut rider = rider.clone();
+    rider.condition = condition;
+    should_collect_player_scope_sacrifice_choices(&sacrifice).then_some((sacrifice, rider))
+}
+
+/// `condition` without its "who can't" conjunct ("not the current seat's success"); `None` when it
+/// has none.
+fn without_cannot_gate(condition: &AbilityCondition) -> Option<Option<AbilityCondition>> {
+    let is_cannot_gate = |condition: &AbilityCondition| {
+        matches!(condition, AbilityCondition::Not { condition }
+            if **condition == AbilityCondition::current_scope_succeeded())
+    };
+    match condition {
+        AbilityCondition::And { conditions } if conditions.iter().any(is_cannot_gate) => {
+            let conditions: Vec<_> = conditions
+                .iter()
+                .filter(|condition| !is_cannot_gate(condition))
+                .cloned()
+                .collect();
+            Some((!conditions.is_empty()).then_some(AbilityCondition::And { conditions }))
+        }
+        condition => is_cannot_gate(condition).then_some(None),
+    }
+}
+
+/// CR 101.4 + CR 608.2c: `rider` for each of `seats` with nothing to sacrifice, in turn order.
+fn rider_for_seats_that_cannot(
+    state: &GameState,
+    sacrifice: &ResolvedAbility,
+    rider: &ResolvedAbility,
+    controller: PlayerId,
+    seats: &[PlayerId],
+) -> Option<Box<ResolvedAbility>> {
+    let cannot = seats.iter().copied().filter(|seat| {
+        matches!(
+            player_scope_sacrifice_step(state, sacrifice, controller, *seat, &HashSet::new()),
+            PlayerScopeSacrificeStep::Noop
+        )
+    });
+    cannot.rev().fold(None, |next, seat| {
+        let mut bound = bind_scoped_seat(rider, controller, seat);
+        bound.sub_link = SubAbilityLink::SequentialSibling;
+        if let Some(next) = next {
+            super::ability_utils::append_to_sub_chain(&mut bound, *next);
+        }
+        Some(Box::new(bound))
+    })
+}
+
 /// CR 608.2c: publish the members of a completed player-scope sacrifice
 /// clause for a downstream tracked-set consumer (Danse Macabre's die modifier
 /// reads the sacrificed members here — later instructions read what earlier
@@ -35326,6 +35518,20 @@ fn resolve_chain_body(
             || after_scope_needs_zone_change_ledger
             || seat_count_destination.is_some();
 
+        // CR 101.4 + CR 608.2c: "Each player who can't …" is about seats that have nothing to
+        // sacrifice, known before anything moves. It follows the simultaneous sacrifice.
+        if after_scope.is_none() {
+            if let Some((sacrifice, rider)) = split_rider_for_seats_that_cannot(&scoped_template) {
+                after_scope = rider_for_seats_that_cannot(
+                    state,
+                    &sacrifice,
+                    &rider,
+                    controller,
+                    &matching_players,
+                );
+                scoped_template = sacrifice;
+            }
+        }
         if should_collect_player_scope_sacrifice_choices(&scoped_template) {
             progress = start_player_scope_sacrifice_choices(
                 state,
@@ -36372,6 +36578,8 @@ fn resolve_chain_body(
             // CR 701.17b: the resolver would mill the short library the player
             // couldn't choose to mill.
             | Effect::Mill { .. }
+            // CR 608.2d: with no option to take, "If you do" riders stay gated.
+            | Effect::ChooseOneOf { .. }
     ) || (ability.optional_for.is_none()
         && matches!(
             &ability.effect,
@@ -36952,6 +37160,16 @@ fn resolve_chain_body(
         mover.set_unpinned_targets(vec![TargetRef::Object(only)]);
         apply_parent_chain_context(&mut mover, ability, None, state);
         return resolve_ability_chain_step(state, &mover, events, depth + 1);
+    }
+
+    // CR 608.2d: "A or B" with one possible option is performed without a question.
+    if let Some(option) = choose_one_of::only_possible_option(state, ability) {
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::ChooseOneOf,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return resolve_ability_chain_step(state, &option, events, depth + 1);
     }
 
     // CR 115.10 + CR 115.10a + CR 608.2d: an untargeted `TargetOnly` ("choose a creature you
@@ -37724,7 +37942,7 @@ fn resolve_chain_body(
                     if iteration > 0 && member.is_none() {
                         forget_pre_loop_object_choice(&mut full_chain_iteration);
                     }
-                    if member_driven {
+                    if member_driven || sentence_after_for_each(&full_chain_iteration).is_some() {
                         strip_sibling_tail_before_last_member(
                             &mut full_chain_iteration,
                             iteration,
@@ -38085,7 +38303,15 @@ fn resolve_chain_body(
                 iteration += 1;
             }
             if repeated_full_chain {
-                return Ok(progress);
+                // CR 608.2c: repeated zero times, the "for each" sentence does nothing, and the
+                // sentence after it is still performed.
+                let Some(sentence) = sentence_after_for_each(effective).filter(|_| iterations == 0)
+                else {
+                    return Ok(progress);
+                };
+                let mut skipped = effective.clone();
+                skipped.sub_ability = Some(Box::new(sentence.clone()));
+                joined_run_tail = Some(Box::new(skipped));
             }
             if publishes_created_union && !progress.is_pending() {
                 publish_created_token_pins(state, &repetition_created);
@@ -41595,20 +41821,26 @@ pub(crate) enum InsteadDeclined<'a> {
 /// corpus member is From Father to Son, whose from-hand shuffle is
 /// supplied by SearchLibrary's auto-shuffle).
 /// GUARDS: (1) `SequentialSibling` only — a `ContinuationStep` sub is part
-/// of the REPLACED clause and must NOT run when the swap didn't fire;
+/// of the REPLACED clause and must NOT run when the swap didn't fire. The
+/// sentence can hang below such steps ("instead shuffle your graveyard into your
+/// library, draw seven cards, and you have no maximum hand size …. Exile Spirit
+/// Water Revival."), so the walk passes them. It ends at a step with a guard of its
+/// own ("instead draw two cards if you control three or more creatures, then gain
+/// 1 life"): what follows is independent of that guard, not of the "instead";
 /// (2) never run an `Unimplemented` tail — no speculative semantics
 /// (Increasing Vengeance's "copy with new targets").
 pub(crate) fn instead_declined_continuation(sub: &ResolvedAbility) -> Option<InsteadDeclined<'_>> {
     if let Some(base_chain) = sub.else_ability.as_deref() {
         return Some(InsteadDeclined::Else(base_chain));
     }
-    sub.sub_ability
-        .as_deref()
-        .filter(|tail| {
-            tail.sub_link == SubAbilityLink::SequentialSibling
-                && !matches!(tail.effect, Effect::Unimplemented { .. })
-        })
-        .map(InsteadDeclined::Tail)
+    std::iter::successors(sub.sub_ability.as_deref(), |step| {
+        step.sub_ability.as_deref()
+    })
+    .find(|step| starts_independent_instruction(step) || step.condition.is_some())
+    .filter(|tail| {
+        starts_independent_instruction(tail) && !matches!(tail.effect, Effect::Unimplemented { .. })
+    })
+    .map(InsteadDeclined::Tail)
 }
 
 /// CR 608.2c: a node that replaces its parent's effect when its condition

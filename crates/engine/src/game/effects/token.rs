@@ -5220,6 +5220,81 @@ fn normalized_token_static_definition(mut static_def: StaticDefinition) -> Stati
     static_def
 }
 
+/// CR 111.3 + CR 707.2: writes the abilities that `ability`'s sentence says a token has into the
+/// token's own text, the way a creation that states them in one sentence does
+/// ([`materialize_token_spec_body`]), so they are among its copiable values. What the token has
+/// from the catalog already isn't written a second time. `false`, with nothing written, for an
+/// object that is no token and for anything but abilities.
+pub(crate) fn add_to_token_text(
+    state: &mut GameState,
+    token: ObjectId,
+    modifications: &[ContinuousModification],
+    ability: &ResolvedAbility,
+) -> bool {
+    let states_abilities_only = modifications.iter().all(|modification| {
+        matches!(
+            modification,
+            ContinuousModification::AddKeyword { .. }
+                | ContinuousModification::GrantTrigger { .. }
+                | ContinuousModification::GrantAbility { .. }
+        )
+    });
+    let Some(object) = state.objects.get(&token).filter(|it| it.is_token) else {
+        return false;
+    };
+    if !states_abilities_only {
+        return false;
+    }
+    let mut modifications: Vec<_> = modifications
+        .iter()
+        .filter(|modification| !token_text_states(object, modification))
+        .cloned()
+        .collect();
+    if modifications.is_empty() {
+        return true;
+    }
+    if let Some(granter) = ability.source_ref(state) {
+        crate::game::layers::latch_grants(
+            &mut modifications,
+            granter,
+            ability
+                .cast_occurrence
+                .as_ref()
+                .map(|occurrence| occurrence.caster),
+        );
+    }
+    let text = normalized_token_static_definition(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(modifications),
+    );
+    let object = state.objects.get_mut(&token).expect("checked above");
+    Arc::make_mut(&mut object.base_static_definitions).push(text.clone());
+    object.static_definitions.push(text);
+    crate::game::layers::mark_layers_full(state);
+    true
+}
+
+/// CR 111.3: whether the token's own text has the ability that `modification` would add.
+fn token_text_states(token: &GameObject, modification: &ContinuousModification) -> bool {
+    match modification {
+        ContinuousModification::AddKeyword { keyword } => token.base_keywords.contains(keyword),
+        ContinuousModification::GrantAbility { definition } => token
+            .base_abilities
+            .iter()
+            .any(|known| ability_semantically_equal(known, definition)),
+        ContinuousModification::GrantTrigger { trigger } => {
+            let mut trigger = trigger.as_ref().clone();
+            normalize_token_self_lki_trigger(&mut trigger);
+            token
+                .base_trigger_definitions
+                .iter()
+                .any(|known| trigger_semantically_equal(known, &trigger))
+        }
+        _ => false,
+    }
+}
+
 fn normalize_token_self_lki_trigger(trigger: &mut TriggerDefinition) {
     if trigger.mode == TriggerMode::ChangesZone
         && trigger.valid_card == Some(TargetFilter::SelfRef)

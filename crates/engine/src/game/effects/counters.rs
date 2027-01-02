@@ -2503,6 +2503,35 @@ pub(super) fn resolution_recipient_candidates(
     })
 }
 
+/// CR 608.2d + CR 400.7: whether "put a counter on this permanent" is an impossible option: the
+/// source is no longer on the battlefield, or can't have those counters put on it ("If you can't
+/// put a +1/+1 counter on the creature for any reason as fabricate resolves", its rulings).
+pub(super) fn source_cannot_get_the_counters(state: &GameState, ability: &ResolvedAbility) -> bool {
+    let on_battlefield = state
+        .objects
+        .get(&ability.source_id)
+        .is_some_and(|source| source.zone == Zone::Battlefield);
+    if !on_battlefield || !ability.self_ref_is_current(state) {
+        return true;
+    }
+    let Effect::PutCounter {
+        counter_type,
+        count,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    replacement::CounterPlacementProhibitions::active(state).forbid_object_counters(
+        state,
+        ability.controller,
+        ability.source_id,
+        counter_type.clone(),
+        counter_addition_quantity(state, ability, count)(ability.source_id),
+        CounterCause::ResolvingEffect,
+    )
+}
+
 fn counter_addition_quantity<'a>(
     state: &'a GameState,
     ability: &'a ResolvedAbility,
