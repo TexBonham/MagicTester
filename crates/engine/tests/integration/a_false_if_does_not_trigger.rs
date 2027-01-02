@@ -11,7 +11,7 @@ use engine::types::actions::GameAction;
 use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -114,6 +114,50 @@ fn skizzik_goes_when_it_was_not_kicked() {
     assert_eq!(runner.state().stack.len(), 1);
     runner.advance_until_stack_empty();
     assert_eq!(runner.state().objects[&skizzik].zone, Zone::Graveyard);
+}
+
+/// Cast for its kicker it stays: the ability doesn't trigger.
+#[test]
+fn a_kicked_skizzik_stays() {
+    for kicked in [false, true] {
+        let mut scenario = board(Phase::PostCombatMain);
+        let skizzik = scenario
+            .add_creature_to_hand_from_oracle(P0, "Skizzik", 5, 3, SKIZZIK)
+            .with_mana_cost(ManaCost::generic(0))
+            .id();
+        let red = ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]);
+        scenario.with_mana_pool(P0, vec![red]);
+        let mut runner = scenario.build();
+        let card_id = runner.state().objects[&skizzik].card_id;
+        let mut action = GameAction::CastSpell {
+            object_id: skizzik,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        };
+        for _ in 0..20 {
+            runner.act(action).expect("the cast goes on");
+            action = match &runner.state().waiting_for {
+                WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                    index: if kicked { 0 } else { 1 },
+                },
+                _ if runner.state().stack.is_empty() => break,
+                _ => GameAction::PassPriority,
+            };
+        }
+        assert_eq!(runner.state().objects[&skizzik].zone, Zone::Battlefield);
+        let left = runner.state().players[P0.0 as usize].mana_pool.total();
+        assert_eq!(left, if kicked { 0 } else { 1 }, "the kicker is paid");
+        runner.advance_to_end_step();
+        assert_eq!(runner.state().stack.len(), usize::from(!kicked));
+        runner.advance_until_stack_empty();
+        let zone = if kicked {
+            Zone::Battlefield
+        } else {
+            Zone::Graveyard
+        };
+        assert_eq!(runner.state().objects[&skizzik].zone, zone);
+    }
 }
 
 /// P0 attacks alone with the creature: how many abilities trigger.

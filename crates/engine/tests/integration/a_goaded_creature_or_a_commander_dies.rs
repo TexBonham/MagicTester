@@ -9,6 +9,7 @@ use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 use engine::types::PlayerId;
 
 const BAELOTH: &str = "Creatures your opponents control with power less than Baeloth Barrityl's power are goaded. (They attack each combat if able and attack a player other than you if able.)\nWhenever a goaded attacking or blocking creature dies, you create a Treasure token.";
@@ -74,8 +75,9 @@ fn baeloth_ignores_creatures_that_are_not_goaded_or_not_in_combat() {
     assert_eq!(treasures_after(1, false, ("Murder", MURDER)), 0);
 }
 
-/// P1 kills a legendary creature of `owner` while P1 has Sauron: whether the Ring tempts P1.
-fn tempted(owner: PlayerId, commander: bool) -> bool {
+/// P1 kills a legendary creature of `owner` while P1 has Sauron: whether the Ring tempts P1. Its
+/// owner puts a commander `to_command_zone` or leaves it in the graveyard (CR 903.9a).
+fn tempted(owner: PlayerId, commander: bool, to_command_zone: bool) -> bool {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.add_creature_from_oracle(P1, "Sauron, Lord of the Rings", 9, 9, SAURON);
@@ -87,34 +89,48 @@ fn tempted(owner: PlayerId, commander: bool) -> bool {
     let victim = victim.id();
     let kill = spell(&mut scenario, "Murder", MURDER);
     let mut runner = scenario.build();
+    runner.state_mut().format_config.command_zone = true;
     runner
         .act(GameAction::PassPriority)
         .expect("P1 gets priority");
     runner.cast(kill).target_object(victim).commit();
+    let mut asked = false;
     for _ in 0..20 {
         let action = match &runner.state().waiting_for {
-            WaitingFor::ChooseRingBearer { .. } => return true,
+            WaitingFor::ChooseRingBearer { .. } => break,
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            // CR 903.9a: the owner leaves the commander in the graveyard.
             WaitingFor::CommanderZoneChoice { .. } => {
-                GameAction::DecideOptionalEffect { accept: false }
+                asked = true;
+                GameAction::DecideOptionalEffect {
+                    accept: to_command_zone,
+                }
             }
             other => panic!("unexpected question: {other:?}"),
         };
         runner.act(action).expect("the stack resolves");
     }
-    assert!(!runner.state().battlefield.contains(&victim));
-    runner.state().ring_level.get(&P1).copied().unwrap_or(0) > 0
+    assert_eq!(asked, commander, "the owner of a commander is asked");
+    let zone = match to_command_zone {
+        true => Zone::Command,
+        false => Zone::Graveyard,
+    };
+    assert_eq!(runner.state().objects[&victim].zone, zone);
+    matches!(
+        runner.state().waiting_for,
+        WaitingFor::ChooseRingBearer { .. }
+    ) || runner.state().ring_level.get(&P1).copied().unwrap_or(0) > 0
 }
 
 #[test]
 fn the_ring_tempts_when_an_opponents_commander_dies() {
-    assert!(tempted(P0, true));
+    assert!(tempted(P0, true, false));
+    assert!(tempted(P0, true, true));
 }
 
 #[test]
 fn the_ring_does_not_tempt_for_other_creatures_or_an_own_commander() {
-    assert!(!tempted(P0, false));
-    assert!(!tempted(P1, true));
+    assert!(!tempted(P0, false, false));
+    assert!(!tempted(P1, true, false));
+    assert!(!tempted(P1, true, true));
 }

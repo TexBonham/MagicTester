@@ -41870,7 +41870,8 @@ declare_game_state! {
     /// resolution-time conditions, not intervening-if conditions under CR 603.4.
     /// Keyed by [`AbilityResolutionKey`]. Incremented at the top of
     /// `resolve_ability_chain` (depth 0) when the resolving ability has a
-    /// `Some(ability_index)` stamp; read by
+    /// `Some(ability_index)` stamp, for a triggered ability only when it asks
+    /// for the count; read by
     /// `AbilityCondition::AbilityUseCountThisTurn` to gate Omnath-style
     /// "if this is the [Nth] time this ability has resolved this turn" patterns.
     /// Cleared in `start_next_turn` alongside other per-turn counters.

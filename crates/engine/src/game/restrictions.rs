@@ -3,10 +3,10 @@ use crate::game::cost_payability::AbilityCostPayability;
 use crate::game::game_object::{CastOrigin, GameObject};
 use crate::game::object_reads::Reader;
 use crate::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityTag, ActivationRestriction, CastTimingPermission,
-    CastingPermission, CastingRestriction, CommanderOwnership, ControllerRef, CostCategory,
-    FilterProp, ParsedCondition, QuantityExpr, ResolvedAbility, RestrictionPlayerScope,
-    SpellCastingOptionKind, StaticDefinition, TargetFilter, TypeFilter,
+    AbilityCost, AbilityDefinition, AbilityTag, AbilityUseTally, ActivationRestriction,
+    CastTimingPermission, CastingPermission, CastingRestriction, CommanderOwnership, ControllerRef,
+    CostCategory, FilterProp, ParsedCondition, QuantityExpr, ResolvedAbility,
+    RestrictionPlayerScope, SpellCastingOptionKind, StaticDefinition, TargetFilter, TypeFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterType;
@@ -1399,6 +1399,47 @@ pub fn ability_resolution_key(ability: &ResolvedAbility) -> Option<AbilityResolu
     })
 }
 
+/// The key a resolution of `ability` is recorded under. A triggered ability whose text never asks
+/// how often it has resolved leaves no record: its key names the exact object, so a loop that makes
+/// or returns its sources would pile up one entry for each of them.
+pub(crate) fn recorded_resolution_key(ability: &ResolvedAbility) -> Option<AbilityResolutionKey> {
+    let key = ability_resolution_key(ability)?;
+    let recorded = match &key {
+        AbilityResolutionKey::Triggered(_) => asks_for_its_resolutions(ability),
+        AbilityResolutionKey::Activated(_) | AbilityResolutionKey::Indexed { .. } => true,
+    };
+    recorded.then_some(key)
+}
+
+/// CR 608.2c: whether the triggered `ability` asks how often it has resolved this turn, in what
+/// it carries or anywhere in its definition (a mode that wasn't chosen counts resolutions, too).
+fn asks_for_its_resolutions(ability: &ResolvedAbility) -> bool {
+    fn asks(ability: &ResolvedAbility) -> bool {
+        ability
+            .condition
+            .as_ref()
+            .is_some_and(|condition| condition.reads_ability_use_count(AbilityUseTally::Resolved))
+            || ability.child_links().any(|(_, child)| asks(child))
+    }
+    asks(ability)
+        || triggering_definition(ability)
+            .and_then(|definition| definition.execute.as_deref())
+            .is_some_and(|execute| execute.reads_ability_use_count(AbilityUseTally::Resolved))
+}
+
+/// The definition that triggered, as the ability's latched source holds it.
+fn triggering_definition(
+    ability: &ResolvedAbility,
+) -> Option<&crate::types::ability::TriggerDefinition> {
+    let reference = ability.trigger_definition_ref.as_ref()?;
+    let source = ability.trigger_source.as_ref()?;
+    source
+        .trigger_entries
+        .iter()
+        .find(|entry| entry.occurrence == reference.occurrence)
+        .map(|entry| entry.definition())
+}
+
 /// CR 113.2c + CR 400.7: the definition a triggered ability's resolutions are counted under. The
 /// halves of one printed ability ("whenever A and whenever B") count together, under the leading
 /// one, as their "once each turn" limits do.
@@ -1406,14 +1447,7 @@ pub(crate) fn triggered_resolution_ref(
     ability: &ResolvedAbility,
 ) -> Option<crate::types::ability::TriggerDefinitionRef> {
     let reference = ability.trigger_definition_ref.as_ref()?;
-    let definition = ability.trigger_source.as_ref().and_then(|source| {
-        source
-            .trigger_entries
-            .iter()
-            .find(|entry| entry.occurrence == reference.occurrence)
-            .map(|entry| entry.definition())
-    });
-    Some(match definition {
+    Some(match triggering_definition(ability) {
         Some(definition) => reference.limit_ledger_ref(definition).into_owned(),
         None => reference.clone(),
     })

@@ -1785,7 +1785,25 @@ fn loop_decision_tally_edit_replays_once() {
 
 #[test]
 fn turn_tally_edit_replays_once() {
-    let (pre, post) = niv_divination(settled);
+    const BELLADONNA_TOOK: &str = "Whenever a token you control enters, you gain 1 life if this is the first time this ability has resolved this turn. If it's the second time, draw a card. If it's the third time, put a +1/+1 counter on each creature you control.";
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Belladonna Took", 2, 2, BELLADONNA_TOOK);
+    let alarm = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raise the Alarm",
+            true,
+            "Create two 1/1 white Soldier creature tokens.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    scenario.with_library_top(P0, &["Card A", "Card B"]);
+    let mut runner = scenario.build();
+    let pre = runner.state().clone();
+    drop(runner.cast(alarm).commit());
+    runner.advance_until_stack_empty();
+    let post = runner.state().clone();
     let refused = assert_ledger_edit_replays_once(
         &pre,
         &post,
