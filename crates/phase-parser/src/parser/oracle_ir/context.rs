@@ -138,6 +138,10 @@ impl RelativeOpponent {
 pub(crate) struct PlayerAntecedents {
     /// CR 119.9 + CR 608.2c: the player whose gain the enclosing condition names.
     pub life_gain_player: Option<PlayerScope>,
+    /// CR 120.10 + CR 608.2c: the excess damage that the enclosing condition names ("is dealt
+    /// excess damage", "if that creature was dealt excess damage this turn"): what "the excess"
+    /// and "that excess damage" mean in the body.
+    pub excess_damage: Option<Box<QuantityRef>>,
     /// CR 608.2c + CR 115.1a: the player the effect chain itself declared, the
     /// nearer antecedent of "that player" than `third_person`.
     pub declared_that_player: Option<ControllerRef>,
@@ -166,6 +170,7 @@ impl PlayerAntecedents {
     pub(crate) fn for_each_iteration(ctx: &ParseContext) -> Self {
         PlayerAntecedents {
             life_gain_player: ctx.life_gain_player.clone(),
+            excess_damage: ctx.excess_damage.clone(),
             third_person: ctx
                 .relative_player_scope
                 .clone()
@@ -253,6 +258,13 @@ pub(crate) fn bind_player_anaphor(
             .declared_they
             .clone()
             .or_else(|| antecedents.third_person.clone()),
+        // "Choose any number of target opponents. … creatures those opponents control": the
+        // declared group names each of its players.
+        PlayerAnaphor::ThosePlayers => antecedents
+            .declared_that_player
+            .as_ref()
+            .filter(|scope| matches!(scope, ControllerRef::DeclaredPlayer { .. }))
+            .cloned(),
         PlayerAnaphor::ItsController => antecedents.object_controller.clone(),
     }
 }
@@ -915,6 +927,10 @@ pub struct ParseContext {
     pub in_trigger: bool,
     /// CR 119.9 + CR 608.2c: the player whose gain the enclosing condition names.
     pub life_gain_player: Option<PlayerScope>,
+    /// CR 120.10 + CR 608.2c: the excess damage that the enclosing condition names ("is dealt
+    /// excess damage", "if that creature was dealt excess damage this turn"): what "the excess"
+    /// and "that excess damage" mean in the body.
+    pub excess_damage: Option<Box<QuantityRef>>,
     /// What a bare "that spell" anaphor in this effect body names when the body
     /// is not itself an `in_trigger` body (CR 608.2c + CR 608.2k).
     ///
@@ -1822,6 +1838,7 @@ impl ParseContext {
     pub(crate) fn player_antecedents(&self) -> PlayerAntecedents {
         PlayerAntecedents {
             life_gain_player: self.life_gain_player.clone(),
+            excess_damage: self.excess_damage.clone(),
             declared_that_player: self.declared_player_scope.clone(),
             declared_they: self
                 .declared_player_scope
@@ -1890,6 +1907,7 @@ impl ParseContext {
     pub(crate) fn clone_player_antecedents(&self) -> Self {
         Self {
             life_gain_player: self.life_gain_player.clone(),
+            excess_damage: self.excess_damage.clone(),
             relative_player_scope: self.relative_player_scope.clone(),
             attacking_player_ref: self.attacking_player_ref.clone(),
             relative_opponent_scope: self.relative_opponent_scope,
@@ -1934,6 +1952,7 @@ impl ParseContext {
     pub fn clone_throwaway(&self) -> Self {
         Self {
             life_gain_player: None,
+            excess_damage: None,
             chosen_color_qualifier: ChosenColorQualifierScope::Unbound,
             // CR 603.7 + CR 603.12: a discarded sub-parse still KEEPS its parsed
             // value, so a probe or branch alternative must not be able to emit a
@@ -1958,6 +1977,7 @@ impl ParseContext {
             clause_player_iteration: None,
             instructed_entry_controller: None,
             life_gain_player: None,
+            excess_damage: None,
             trigger_zone_change: TriggerZoneChangeProvenance::none(),
             // CR 603.12: the independent body's trigger event is not the
             // enclosing condition, so that condition's object classification
@@ -1997,6 +2017,7 @@ impl ParseContext {
         self.clause_player_iteration = None;
         self.instructed_entry_controller = None;
         self.life_gain_player = None;
+        self.excess_damage = None;
         self.trigger_condition_objects = TriggerConditionObjects::Unestablished;
         self.relative_opponent_scope = None;
         self.plural_opponent_antecedent = None;

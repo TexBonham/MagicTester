@@ -68,8 +68,8 @@ use crate::types::zones::Zone;
 /// replacement pipeline threads a richer context via `resolve_quantity_with_ctx`.
 #[derive(Debug, Clone)]
 pub struct QuantityContext<'a> {
-    /// The object entering the battlefield, when in an ETB-scoped replacement.
-    /// `None` outside that context.
+    /// The object entering the battlefield, when in an ETB-scoped replacement
+    /// ([`TOKEN_BEING_CREATED`] while it has no object). `None` outside that context.
     pub entering: Option<ObjectId>,
     /// The static ability source (always set).
     pub source: ObjectId,
@@ -125,6 +125,12 @@ pub struct QuantityContext<'a> {
     /// everywhere else (including all payment-affordability checks).
     pub pre_choice_life: Option<&'a [crate::types::game_state::PreChoicePlayerLife]>,
 }
+
+/// CR 111.1 + CR 614.12: the [`QuantityContext::entering`] of a token that is still being created.
+/// It has no object yet, and it was never cast, so a self-scoped fact of a spell ("for each mana
+/// from an artifact source spent to cast it") is 0 for it, never the fact of the permanent whose
+/// replacement effect asks.
+pub(crate) const TOKEN_BEING_CREATED: ObjectId = ObjectId(0);
 
 impl<'a> QuantityContext<'a> {
     /// A context naming only its source; every other binding is absent.
@@ -410,7 +416,9 @@ fn cards_exiled_this_turn_for_context(state: &GameState, ctx: &QuantityContext) 
 pub(super) enum CharacteristicView<'a> {
     Object(&'a crate::game::game_object::GameObject),
     Lki(&'a crate::types::game_state::LKISnapshot),
-    AttackDeclaration(Box<crate::types::game_state::AttackDeclarationRecord>),
+    /// CR 608.2h + CR 603.10a: the member as the triggering event recorded it (a declared
+    /// attacker, a permanent as it last existed on the battlefield).
+    EventSnapshot(Box<crate::types::game_state::LKISnapshot>),
     SpellRecord(&'a crate::types::game_state::SpellCastRecord),
 }
 
@@ -430,7 +438,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.card_types.core_types,
             CharacteristicView::Lki(lki) => &lki.card_types,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.card_types,
+            CharacteristicView::EventSnapshot(lki) => &lki.card_types,
             CharacteristicView::SpellRecord(record) => &record.core_types,
         }
     }
@@ -440,7 +448,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.card_types.subtypes,
             CharacteristicView::Lki(lki) => &lki.subtypes,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.subtypes,
+            CharacteristicView::EventSnapshot(lki) => &lki.subtypes,
             CharacteristicView::SpellRecord(record) => &record.subtypes,
         }
     }
@@ -450,7 +458,7 @@ impl<'a> CharacteristicView<'a> {
         match self {
             CharacteristicView::Object(obj) => &obj.color,
             CharacteristicView::Lki(lki) => &lki.colors,
-            CharacteristicView::AttackDeclaration(record) => &record.lki.colors,
+            CharacteristicView::EventSnapshot(lki) => &lki.colors,
             CharacteristicView::SpellRecord(record) => &record.colors,
         }
     }
@@ -482,16 +490,16 @@ impl<'a> CharacteristicView<'a> {
                 Some(u32_to_i32_saturating(lki.mana_value))
             }
             (CharacteristicView::Lki(_), ObjectProperty::ManaSymbolCount(_)) => None,
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::Power) => {
-                record.lki.power.read(Reader::Ability)
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::Power) => {
+                lki.power.read(Reader::Ability)
             }
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::Toughness) => {
-                record.lki.toughness.read(Reader::Ability)
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::Toughness) => {
+                lki.toughness.read(Reader::Ability)
             }
-            (CharacteristicView::AttackDeclaration(record), ObjectProperty::ManaValue) => {
-                Some(u32_to_i32_saturating(record.lki.mana_value))
+            (CharacteristicView::EventSnapshot(lki), ObjectProperty::ManaValue) => {
+                Some(u32_to_i32_saturating(lki.mana_value))
             }
-            (CharacteristicView::AttackDeclaration(_), ObjectProperty::ManaSymbolCount(_)) => None,
+            (CharacteristicView::EventSnapshot(_), ObjectProperty::ManaSymbolCount(_)) => None,
             (CharacteristicView::SpellRecord(_), ObjectProperty::Power)
             | (CharacteristicView::SpellRecord(_), ObjectProperty::Toughness) => None,
             (CharacteristicView::SpellRecord(record), ObjectProperty::ManaValue) => {
@@ -811,12 +819,29 @@ fn visit_characteristic_leaf<'s>(
                                     event_index,
                                     record_index,
                                 },
-                                CharacteristicView::AttackDeclaration(Box::new(record.clone())),
+                                CharacteristicView::EventSnapshot(Box::new(record.lki.clone())),
                                 false,
                             );
                         }
                         continue;
                     }
+                }
+                // CR 603.10a + CR 608.2h: a permanent that left the battlefield is read as it
+                // last existed there, not as the card that it became.
+                if let GameEvent::ZoneChanged {
+                    object_id,
+                    from: Some(Zone::Battlefield),
+                    record,
+                    ..
+                } = event
+                {
+                    let lki = crate::game::effects::lki_snapshot_from_zone_change_record(record);
+                    visit(
+                        CharacteristicMember::Object(*object_id),
+                        CharacteristicView::EventSnapshot(Box::new(lki)),
+                        false,
+                    );
+                    continue;
                 }
                 for object_id in crate::game::targeting::extract_sources_from_event(event) {
                     let view = characteristic_view_for_object(state, object_id);
@@ -1110,7 +1135,7 @@ pub(crate) fn creature_types_among(
                         .for_each(add);
                 }
                 CharacteristicView::Lki(_)
-                | CharacteristicView::AttackDeclaration(_)
+                | CharacteristicView::EventSnapshot(_)
                 | CharacteristicView::SpellRecord(_) => view
                     .subtypes()
                     .iter()
@@ -2712,6 +2737,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::ObjectCount { .. }
@@ -3089,6 +3115,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
@@ -3438,6 +3465,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
@@ -3744,6 +3772,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCount { .. }
@@ -6232,6 +6261,23 @@ fn resolve_ref_exact(
         // scries more than once queues one trigger per scry, and each must
         // expose ITS scry's look count, not the last one recorded. 0 outside
         // a scry-trigger context.
+        // CR 120.10 + CR 608.2c: the damage event that triggered the ability, read as a whole or
+        // beyond what was lethal.
+        QuantityRef::TriggeringDamage { channel } => state
+            .current_trigger_event
+            .as_ref()
+            .cloned()
+            .or_else(detection_trigger_event)
+            .and_then(|event| match event {
+                crate::types::events::GameEvent::DamageDealt { amount, excess, .. } => {
+                    Some(match channel {
+                        DamageChannel::Total => amount,
+                        DamageChannel::Excess => excess,
+                    })
+                }
+                _ => None,
+            })
+            .map_or(0, u32_to_i32_saturating),
         QuantityRef::TriggeringScryLookCount => state
             .current_trigger_event
             .as_ref()
@@ -8948,18 +8994,19 @@ fn damage_kind_matches(
 /// CR 120.9: Partition the matching damage records by `key_of`, sum each
 /// partition, then apply `aggregate` across the per-partition sums. Single
 /// authority for every `DamageGroupKey` axis so a third axis is a key
-/// function, not a third copy of this fold.
+/// function, not a third copy of this fold. `amount_of` is what a record counts.
 fn aggregate_per_group<'a, K: Eq + std::hash::Hash>(
     matching: impl Iterator<Item = &'a DamageRecord>,
     key_of: impl Fn(&DamageRecord) -> K,
+    amount_of: impl Fn(&DamageRecord) -> u32,
     aggregate: AggregateFunction,
 ) -> i32 {
     let mut totals: HashMap<K, u32> = HashMap::new();
     for record in matching {
         totals
             .entry(key_of(record))
-            .and_modify(|total| *total = total.saturating_add(record.amount))
-            .or_insert(record.amount);
+            .and_modify(|total| *total = total.saturating_add(amount_of(record)))
+            .or_insert_with(|| amount_of(record));
     }
     let aggregated: Option<u32> = match aggregate {
         AggregateFunction::Max => greatest(totals.values().copied()),
@@ -9044,27 +9091,36 @@ fn resolve_damage_dealt_this_turn(
             )
     });
 
+    // CR 120.10: "that excess damage" is what was too much, not the whole amount.
+    let amount_of = |record: &DamageRecord| match channel {
+        DamageChannel::Total => record.amount,
+        DamageChannel::Excess => record.excess,
+    };
+
     match group_by {
         // No grouping: every matching record is a single bucket, so `aggregate`
         // collapses to a sum (Max/Min/Sum over a one-element set all coincide
         // with the total sum).
         // Saturate at the engine's u32 limit instead of overflowing.
-        None => u32_to_i32_saturating(
-            matching.fold(0u32, |total, record| total.saturating_add(record.amount)),
-        ),
+        None => u32_to_i32_saturating(matching.fold(0u32, |total, record| {
+            total.saturating_add(amount_of(record))
+        })),
         // CR 120.9: per-source partitioning — "the most damage dealt by any
         // single source".
         Some(DamageGroupKey::SourceId) => {
-            aggregate_per_group(matching, |record| record.source_id, aggregate)
+            aggregate_per_group(matching, |record| record.source_id, amount_of, aggregate)
         }
         // CR 603.4: per-recipient partitioning — the existential reading of
         // "a player / an opponent was dealt N or more damage this turn". The
         // intervening-if is satisfied when SOME ONE recipient was dealt that
         // much; summing across recipients (the ungrouped arm above) would let
         // two recipients' separate hits satisfy a threshold neither met alone.
-        Some(DamageGroupKey::Target) => {
-            aggregate_per_group(matching, |record| record.target.clone(), aggregate)
-        }
+        Some(DamageGroupKey::Target) => aggregate_per_group(
+            matching,
+            |record| record.target.clone(),
+            amount_of,
+            aggregate,
+        ),
     }
 }
 
@@ -18657,18 +18713,21 @@ mod tests {
         );
         let zubera = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Zubera".to_string(), "Spirit".to_string()],
             ..ZoneChangeRecord::test_minimal(ObjectId(10), Some(Zone::Battlefield), Zone::Graveyard)
         };
         let non_zubera = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Human".to_string()],
             ..ZoneChangeRecord::test_minimal(ObjectId(11), Some(Zone::Battlefield), Zone::Graveyard)
         };
         let zubera_bounced = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Zubera".to_string()],
             ..ZoneChangeRecord::test_minimal(ObjectId(12), Some(Zone::Battlefield), Zone::Hand)
@@ -18699,6 +18758,7 @@ mod tests {
         );
         let p0_owned = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             owner: PlayerId(0),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -18710,6 +18770,7 @@ mod tests {
         };
         let p0_owned_stolen = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Artifact],
             owner: PlayerId(0),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -18721,6 +18782,7 @@ mod tests {
         };
         let p1_owned_stolen_by_p0 = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             owner: PlayerId(1),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -18732,6 +18794,7 @@ mod tests {
         };
         let token = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             owner: PlayerId(0),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -18744,6 +18807,7 @@ mod tests {
         };
         let nonpermanent = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Instant],
             owner: PlayerId(0),
             arrival: crate::types::game_state::ArrivalIdentity {
@@ -18793,6 +18857,7 @@ mod tests {
         );
         let dalek_a = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Dalek".to_string()],
             power: (Some(3)).into(),
@@ -18800,6 +18865,7 @@ mod tests {
         };
         let dalek_b = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Dalek".to_string()],
             power: (Some(3)).into(),
@@ -18807,6 +18873,7 @@ mod tests {
         };
         let non_dalek = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             core_types: vec![CoreType::Creature],
             subtypes: vec!["Human".to_string()],
             power: (Some(7)).into(),
@@ -19933,6 +20000,7 @@ mod tests {
         let dying_id = ObjectId(200);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             attachments: vec![
                 AttachmentSnapshot {
                     object_id: ObjectId(301),
@@ -27605,6 +27673,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 linked_exile_snapshot: vec![
                     crate::types::game_state::LinkedExileSnapshot {
                         exiled_id: exiled_a,
@@ -28852,6 +28921,7 @@ mod tests {
         object.mana_cost = ManaCost::generic(3);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             entered_incarnation: Some(object.incarnation),
             ..ZoneChangeRecord::test_minimal(source, None, Zone::Exile)
         };
@@ -33196,6 +33266,7 @@ mod dandan_scoped_zone_tests {
         let mut state = state.clone();
         state.zone_changes_this_turn.push_back(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner,

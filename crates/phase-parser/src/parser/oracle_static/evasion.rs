@@ -1762,15 +1762,12 @@ pub(crate) fn try_split_and_cant_be_sacrificed(text: &str) -> Option<Vec<StaticD
     Some(defs)
 }
 
-/// CR 115.1: fail-closed result for a targeting prohibition whose source-kind or
-/// source-quality qualifier ("of spells", "of abilities", "of black or red spells
-/// your opponents control") `StaticMode::CantBeTargeted { who }` cannot express.
-/// Emitting the blanket mode would also forbid the sources the card does not name
-/// (Spectral Shield must not stop Royal Assassin's activated ability), so the
-/// clause is carried as an inert, coverage-visible `StaticMode::Other` holding the
-/// printed text. Source-kind modeling is a separate enum axis, deliberately not
-/// added here.
-pub(crate) fn source_qualified_cant_be_targeted_gap(
+/// CR 115.1: fail-closed result for a targeting prohibition whose spells and
+/// abilities aren't read ("of spells that can target only Walls").
+/// Emitting the blanket mode would also forbid those that the card does not name,
+/// so the clause is carried as an inert, coverage-visible `StaticMode::Other`
+/// holding the printed text.
+pub(crate) fn unread_cant_be_targeted_gap(
     affected: TargetFilter,
     original: &str,
 ) -> StaticDefinition {
@@ -1814,9 +1811,7 @@ pub(crate) fn try_split_and_cant_be_targeted(text: &str) -> Option<Vec<StaticDef
     // the unqualified form → blanket Shroud (CR 702.18a). Decline if the tail is
     // not a recognized targeting restriction.
     let targeting_clause = &lower[before.len()..];
-    let qualified =
-        crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(targeting_clause);
-    let scope = if qualified {
+    let mode = if crate::parser::oracle_keyword::is_unread_cant_be_targeted(targeting_clause) {
         None
     } else {
         Some(crate::parser::oracle_keyword::classify_cant_be_targeted(
@@ -1837,21 +1832,11 @@ pub(crate) fn try_split_and_cant_be_targeted(text: &str) -> Option<Vec<StaticDef
     }
 
     let affected = defs[0].affected.clone()?;
-    let companion = match scope {
-        Some(scope) => {
-            let who = match scope {
-                crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                    crate::types::statics::ProhibitionScope::Opponents
-                }
-                crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-                    crate::types::statics::ProhibitionScope::AllPlayers
-                }
-            };
-            StaticDefinition::new(StaticMode::CantBeTargeted { who })
-                .affected(affected)
-                .description(text.to_string())
-        }
-        None => source_qualified_cant_be_targeted_gap(affected, text),
+    let companion = match mode {
+        Some(mode) => StaticDefinition::new(mode)
+            .affected(affected)
+            .description(text.to_string()),
+        None => unread_cant_be_targeted_gap(affected, text),
     };
     defs.push(companion);
     Some(defs)

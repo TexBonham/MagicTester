@@ -6134,6 +6134,22 @@ fn effect_reads_instruction_referent(effect: &Effect) -> bool {
             )
         });
     });
+    // "You may cast a spell with equal or lesser mana value" (Reinterpret) compares in its filter,
+    // without naming the object.
+    if let Effect::CastFromZone { target, .. } = effect {
+        reads |= crate::types::ability::filter_contains_filter_prop(target, &|prop| {
+            matches!(prop, FilterProp::Cmc { value, .. } if value.any_ref(&mut |qty| {
+                matches!(
+                    qty,
+                    QuantityRef::ObjectManaValue {
+                        scope: ObjectScope::CostPaidObject
+                            | ObjectScope::Demonstrative
+                            | ObjectScope::Anaphoric,
+                    }
+                )
+            }))
+        });
+    }
     reads
 }
 
@@ -15432,6 +15448,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -20137,7 +20154,7 @@ pub(crate) fn resolution_choice_head_publishes_on_resume(head: &ResolvedAbility)
 /// Experiment's non-modal chain puts a live tracked-set consumer two
 /// `SequentialSibling` hops below its producer). See the `SubAbilityLink` doc:
 /// "Do not add a consumer that infers a sentence boundary from this field."
-fn crosses_modal_boundary(node: &ResolvedAbility) -> bool {
+pub(crate) fn crosses_modal_boundary(node: &ResolvedAbility) -> bool {
     node.modal_instruction_ordinal.is_some()
 }
 
@@ -20607,6 +20624,13 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
     // without this arm the producer never publishes (Rhystic Shield, Savage
     // Offensive).
     if let Effect::PumpAll { target, .. } = effect {
+        if filter_consumes_tracked_set(target) {
+            return true;
+        }
+    }
+    // CR 608.2c: "deals 2 damage to each of those creatures" (Winter Blast, Choking Vines).
+    // `Effect::target_filter()` hides the population of a mass damage, too.
+    if let Effect::DamageAll { target, .. } = effect {
         if filter_consumes_tracked_set(target) {
             return true;
         }
@@ -21360,6 +21384,18 @@ fn pump_run_feeds_tracked_set_grant(ability: &ResolvedAbility) -> bool {
     false
 }
 
+/// CR 608.2b: the objects among `ability`'s targets that are still legal now.
+fn live_object_target_ids(state: &GameState, ability: &ResolvedAbility) -> Vec<ObjectId> {
+    ability
+        .live_object_targets(state)
+        .into_iter()
+        .filter_map(|target| match target {
+            TargetRef::Object(id) => Some(id),
+            TargetRef::Player(_) => None,
+        })
+        .collect()
+}
+
 /// CR 608.2c: does the effect of the instruction right after `ability` read the
 /// chain's tracked set ("a copy of that card", "return those creatures")? A
 /// delayed trigger that only carries the set forward (`uses_tracked_set`) or a
@@ -21779,9 +21815,11 @@ fn affected_objects_from_events(
         // (issue #2898). Both scopes read the same tap/untap events, so the
         // untapped permanents become the chain's tracked set.
         //
-        // CR 701.26a/b + CR 608.2c: when nothing changed state, a single
-        // tap/untap still names its declared target (it was already tapped or
-        // untapped). A mass tap/untap publishes the permanents its filter
+        // CR 701.26a/b + CR 608.2c: a single tap/untap names its declared
+        // targets, also those that were already tapped or untapped ("tap X
+        // target creatures. Put a stun counter on each of those creatures").
+        // What was "tapped this way" is told apart by the member's cause
+        // (`this_way_cause_for_resolved`). A mass tap/untap publishes the permanents its filter
         // selects (CR 115.10a); a carried or declared target contributes only
         // if it belongs to that selection, which `publish_tracked_set_with_damage_delivery`
         // unions in from `selection_before_resolution`. Object
@@ -21790,26 +21828,37 @@ fn affected_objects_from_events(
         // earlier clause — are not its population. Publishing them made
         // Triton Tactics' "it doesn't untap" restrict the spell's own targets
         // when they blocked nothing (#11869).
-        Effect::SetTapState { scope, .. } => {
-            let from_events: Vec<ObjectId> = events
-                .iter()
-                .filter_map(|event| match event {
-                    GameEvent::PermanentTapped { object_id, .. }
-                    | GameEvent::PermanentUntapped { object_id, .. } => Some(*object_id),
-                    _ => None,
-                })
-                .collect();
-            match scope {
-                EffectScope::Single if from_events.is_empty() => fallback_targets
+        Effect::SetTapState { scope, target, .. } => {
+            // "Tap target creature, then untap ~": the source isn't one of the targets
+            // that the node carries.
+            let names_its_targets =
+                !target.is_context_ref() || matches!(target, TargetFilter::ParentTarget);
+            let changes_nothing = !events.iter().any(|event| {
+                matches!(
+                    event,
+                    GameEvent::PermanentTapped { .. } | GameEvent::PermanentUntapped { .. }
+                )
+            });
+            let mut affected: Vec<ObjectId> = match scope {
+                EffectScope::Single if names_its_targets || changes_nothing => fallback_targets
                     .iter()
                     .filter_map(|target| match target {
                         TargetRef::Object(id) => Some(*id),
                         TargetRef::Player(_) => None,
                     })
                     .collect(),
-                EffectScope::Single => from_events,
-                EffectScope::All => from_events,
+                EffectScope::Single | EffectScope::All => Vec::new(),
+            };
+            for event in events {
+                if let GameEvent::PermanentTapped { object_id, .. }
+                | GameEvent::PermanentUntapped { object_id, .. } = event
+                {
+                    if !affected.contains(object_id) {
+                        affected.push(*object_id);
+                    }
+                }
             }
+            affected
         }
         // CR 701.20b + CR 608.2c: Reveal instructions do not move cards, so they
         // emit `CardsRevealed` rather than `ZoneChanged`. Publish the revealed
@@ -21987,14 +22036,12 @@ fn affected_objects_from_events(
                 && next_effect_reads_chain_set(ability)
                 && is_sole_chain_producer(state, ability) =>
         {
-            ability
-                .live_object_targets(state)
-                .into_iter()
-                .filter_map(|target| match target {
-                    TargetRef::Object(id) => Some(id),
-                    TargetRef::Player(_) => None,
-                })
-                .collect()
+            live_object_target_ids(state, ability)
+        }
+        // CR 608.2c: "X target attacking creatures become blocked. … deals 1 damage to each of
+        // those creatures" (Choking Vines) names the targets, also one that was blocked already.
+        Effect::BecomeBlocked { .. } if next_effect_reads_chain_set(ability) => {
+            live_object_target_ids(state, ability)
         }
         _ => {
             let dest_zone = match effect {
@@ -27045,6 +27092,21 @@ fn filter_uses_relative_controller_you(filter: &TargetFilter) -> bool {
 /// ability's controller.
 fn filter_uses_relative_controller_scoped(filter: &TargetFilter) -> bool {
     filter.uses_scoped_player_controller()
+}
+
+/// CR 109.4 + CR 115.10a: binds "a creature they control" / "their graveyard" to the
+/// one player that `ability`'s instruction targets.
+pub(crate) fn bind_scoped_player_to_lone_player_target(ability: &mut ResolvedAbility) {
+    let mut players = ability.targets.iter().filter_map(|target| match target {
+        TargetRef::Player(player) => Some(*player),
+        TargetRef::Object(_) => None,
+    });
+    let (Some(player), None) = (players.next(), players.next()) else {
+        return;
+    };
+    if ability_uses_relative_controller_scoped(ability) {
+        ability.set_scoped_player_recursive(player);
+    }
 }
 
 /// CR 109.4 + CR 115.10a (issue #6505): True when this ability's effect — or any
@@ -42469,6 +42531,18 @@ enum MissingParentReferent {
     HostObject,
 }
 
+impl MissingParentReferent {
+    /// Whether the missing referent is an "enchanted/equipped X" host. CR 608.2h: an
+    /// instruction that reads such a host as a number or as the source of its damage has
+    /// nothing to read; it must not read the Aura or Equipment itself instead.
+    fn is_host(self) -> bool {
+        match self {
+            Self::ForwardResult => false,
+            Self::HostObjectAndMetadata | Self::HostObject => true,
+        }
+    }
+}
+
 fn effect_chain_depends_on_missing_forward_result(
     effect: &Effect,
     missing: MissingParentReferent,
@@ -42492,11 +42566,20 @@ fn effect_chain_depends_on_missing_forward_result(
         MissingParentReferent::HostObject => effect_requires_parent_target_object(effect),
     };
     direct
-        || matches!(
-            effect,
-            Effect::CreateDelayedTrigger { effect: definition, .. }
-                if delayed_payload_depends_on_missing_parent_referent(definition, missing)
-        )
+        || match effect {
+            Effect::CreateDelayedTrigger {
+                effect: definition, ..
+            } => delayed_payload_depends_on_missing_parent_referent(definition, missing),
+            // CR 608.2d: a choice between instructions on the host ("you may tap or untap
+            // equipped creature") isn't offered without it.
+            Effect::ChooseOneOf { branches, .. } if missing.is_host() => branches
+                .iter()
+                .any(|branch| delayed_payload_depends_on_missing_parent_referent(branch, missing)),
+            _ => {
+                missing.is_host()
+                    && crate::types::ability::effect_reads_chain_target_beyond_slots(effect)
+            }
+        }
 }
 
 /// CR 603.7c + CR 608.2h: Whether a delayed trigger's payload (its effect,
@@ -42763,7 +42846,15 @@ fn without_missing_parent_referent_dependencies(
         }
     }
 
-    if effect_chain_depends_on_missing_forward_result(&remaining.effect, missing) {
+    // CR 608.2h: a condition that measures the missing host ("if its power is 4 or
+    // greater") can't be true.
+    let condition_reads_host = missing.is_host()
+        && ability.condition.as_ref().is_some_and(|condition| {
+            condition.any_quantity_expr(&crate::types::ability::quantity_reads_chain_target)
+        });
+    if condition_reads_host
+        || effect_chain_depends_on_missing_forward_result(&remaining.effect, missing)
+    {
         return first_independent_forward_result_sibling(ability.sub_ability.as_deref(), missing);
     }
 
@@ -51309,8 +51400,8 @@ mod tests {
             );
             assert_eq!(
                 affected_objects_from_events(&state, &single, &single.effect, &[event]),
-                vec![tapped],
-                "a single tap/untap with an event publishes the changed permanent"
+                vec![carried, tapped],
+                "a single tap/untap names its declared target beside the changed permanent"
             );
         }
     }
@@ -52922,6 +53013,7 @@ mod tests {
         assert!(!static_mode_names_no_referent(
             &StaticMode::CantBeTargeted {
                 who: crate::types::statics::ProhibitionScope::AllPlayers,
+                by: Default::default(),
             }
         ));
     }
@@ -54524,6 +54616,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 owner: PlayerId(0),
                 arrival: crate::types::game_state::ArrivalIdentity {
                     owner: PlayerId(0),
@@ -55718,6 +55811,7 @@ mod tests {
             to,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 mana_value,
                 ..ZoneChangeRecord::test_minimal(object_id, Some(from), to)
             }),
@@ -60632,6 +60726,7 @@ mod tests {
         let moved = ObjectId(7);
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Eight Mana Creature".to_string(),
             mana_value: 8,
             controller: PlayerId(0),
@@ -77332,6 +77427,7 @@ mod tests {
             to: Zone::Graveyard,
             record: Box::new(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 linked_exile_snapshot: vec![
                     LinkedExileSnapshot {
                         exiled_id: exiled_a,
@@ -77787,6 +77883,7 @@ mod tests {
             to: Zone::Battlefield,
             record: Box::new(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 core_types: vec![CoreType::Creature],
                 ..crate::types::game_state::ZoneChangeRecord::test_minimal(
                     entering,
@@ -86051,6 +86148,7 @@ mod tests {
     fn zone_changed_event(object_id: ObjectId, owner: PlayerId) -> GameEvent {
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner,
@@ -86245,6 +86343,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let record = |id: u64, owner: PlayerId, to: Zone| ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner,

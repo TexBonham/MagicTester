@@ -373,19 +373,11 @@ fn contest_of_claws_discovers_for_the_resolution_chain_excess() {
     }
 }
 
-/// GATE — Fall of Cair Andros must stay an HONEST RED (Oracle text verbatim).
-///
-/// Its "that excess damage" reads the TRIGGERING EVENT, and the def carries no
-/// "dealt this way" condition to licence a resolution-local read. The licence
-/// check is the condition, so this face has none and must not bind. Binding it
-/// would silently amass 0 while rendering as fully supported — strictly worse
-/// than the gap node.
-///
-/// This is the negative control that keeps the def-level rebind honest: a fix that
-/// bound the demonstrative unconditionally would turn this red green and pass every
-/// positive witness above.
+/// CR 120.10 + CR 608.2c: Fall of Cair Andros' "that excess damage" (Oracle text verbatim) is
+/// the excess of the damage that triggered it. A resolution-local read would silently amass 0:
+/// nothing was dealt "this way".
 #[test]
-fn fall_of_cair_andros_trigger_excess_stays_an_honest_red() {
+fn fall_of_cair_andros_reads_the_excess_of_the_event() {
     let parsed = parse_oracle_text(
         "Whenever a creature an opponent controls is dealt excess noncombat damage, amass Orcs X, \
          where X is that excess damage. (Put X +1/+1 counters on an Army you control. It's also an \
@@ -396,25 +388,25 @@ fn fall_of_cair_andros_trigger_excess_stays_an_honest_red() {
         &[],
     );
 
-    // The clause lives in the trigger's execute step, so look there as well as in
-    // the top-level abilities — a gap in either place is the honest red.
-    let has_gap = parsed
-        .abilities
+    let amassed: Vec<_> = parsed
+        .triggers
         .iter()
-        .any(|def| matches!(&*def.effect, Effect::Unimplemented { .. }))
-        || parsed
-            .triggers
-            .iter()
-            .filter_map(|t| t.execute.as_ref())
-            .any(|e| matches!(&*e.effect, Effect::Unimplemented { .. }));
-
+        .filter_map(|trigger| trigger.execute.as_ref())
+        .map(|body| &*body.effect)
+        .collect();
     assert!(
-        has_gap,
-        "Fall of Cair Andros' \"that excess damage\" names the TRIGGERING EVENT's excess, not a \
-         resolution-local tally, and the def carries no \"dealt this way\" condition to licence \
-         one. It must stay an Effect::unimplemented gap — binding it would amass 0 while \
-         rendering as supported. Parsed abilities: {:?} triggers: {:?}",
-        parsed.abilities, parsed.triggers,
+        matches!(
+            amassed[..],
+            [Effect::Amass {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::TriggeringDamage {
+                        channel: DamageChannel::Excess,
+                    },
+                },
+                ..
+            }]
+        ),
+        "{amassed:?}"
     );
 }
 

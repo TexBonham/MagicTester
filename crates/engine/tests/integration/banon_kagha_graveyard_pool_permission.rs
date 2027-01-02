@@ -21,15 +21,15 @@
 //! whole permission — dropping it would offer the entire graveyard, which is
 //! strictly more permissive than the printed instruction.
 //! CR 701.17a: milling is specifically from the TOP of a library, so "milled
-//! this turn" is not the same predicate as a library→graveyard zone change and
-//! is deliberately NOT approximated by one (Raul, Trouble Shooter stays a gap).
+//! this turn" is not the same predicate as a library→graveyard zone change; the
+//! zone change records its cause (Raul, Trouble Shooter).
 
 use engine::game::casting::{
     graveyard_lands_playable_by_permission, spell_objects_available_to_cast,
 };
 use engine::game::scenario::{GameScenario, P0};
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
-use engine::types::ability::{FilterProp, TargetFilter};
+use engine::types::ability::{FilterProp, TargetFilter, ThisWayCause};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::identifiers::ObjectId;
@@ -49,8 +49,7 @@ among cards in your graveyard that were put there from your library this turn.";
 
 /// Raul, Trouble Shooter — a DISCRIMINATING sibling. Shares Banon's anchor and
 /// frequency but qualifies the pool by a keyword ACTION (CR 701.17a mill), not a
-/// zone-change origin. It must stay unsupported; if it ever parses, the pool
-/// predicate has been approximated rather than modeled.
+/// zone-change origin alone.
 const RAUL_ORACLE: &str = "Once during each of your turns, you may cast a spell from among cards \
 in your graveyard that were milled this turn.\n{T}: Each player mills a card.";
 
@@ -135,6 +134,7 @@ fn banon_pool_qualifier_lowers_to_arrival_plus_origin_exclusion() {
         props.contains(&FilterProp::ZoneChangedThisTurn {
             from: None,
             to: Some(Zone::Graveyard),
+            by: None,
         }),
         "the pool must require arrival in the graveyard THIS TURN — without it the \
          origin exclusion below is satisfied vacuously by every card already there; \
@@ -145,6 +145,7 @@ fn banon_pool_qualifier_lowers_to_arrival_plus_origin_exclusion() {
             prop: Box::new(FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             }),
         }),
         "the pool must exclude a battlefield origin (\"anywhere other than the \
@@ -172,6 +173,7 @@ fn kagha_pool_qualifier_scopes_each_branch_of_the_disjunction() {
     let expected = FilterProp::ZoneChangedThisTurn {
         from: Some(Zone::Library),
         to: Some(Zone::Graveyard),
+        by: None,
     };
     let TargetFilter::Or { filters } = affected else {
         panic!("Kagha prints a land/spell disjunction, so its pool is a union; got {affected:?}");
@@ -247,34 +249,36 @@ fn assert_refused_by_the_static_parser(parsed: &ParsedAbilities, line: &str) {
     );
 }
 
-/// CR 701.17a: the silent-drop guard.
-///
-/// Raul's pool qualifier ("that were milled this turn") is printed but not
-/// modeled. It must leave the permission UNPARSED. The failure this pins is not
-/// hypothetical: the first cut of the anchor widening parsed Raul into a
-/// `GraveyardCastPermission` with an EMPTY property set, i.e. a permission over
-/// his entire graveyard, while every existing test stayed green.
+/// CR 701.17a: Raul's pool is the cards that were milled this turn, not every card
+/// that came from the library, and never the whole graveyard.
 #[test]
-fn raul_unmodeled_pool_qualifier_declines_instead_of_offering_the_whole_graveyard() {
+fn raul_offers_the_cards_that_were_milled_this_turn() {
     let parsed = parse(RAUL_ORACLE, "Raul, Trouble Shooter");
-
+    let permissions: Vec<_> = parsed
+        .statics
+        .iter()
+        .filter(|def| matches!(def.mode, StaticMode::GraveyardCastPermission { .. }))
+        .collect();
+    let [permission] = permissions[..] else {
+        panic!("one permission, got {:?}", parsed.statics);
+    };
+    let Some(TargetFilter::Typed(pool)) = &permission.affected else {
+        panic!("a pool of cards, got {:?}", permission.affected);
+    };
     assert!(
-        !parsed
-            .statics
-            .iter()
-            .any(|def| matches!(def.mode, StaticMode::GraveyardCastPermission { .. })),
-        "an unmodeled pool qualifier must DECLINE the permission, not emit one whose \
-         pool is the whole graveyard; got {:?}",
-        parsed.statics
-    );
-    assert_refused_by_the_static_parser(
-        &parsed,
-        "Once during each of your turns, you may cast a spell from among cards in your \
-         graveyard that were milled this turn.",
+        pool.properties.iter().any(|prop| matches!(
+            prop,
+            FilterProp::ZoneChangedThisTurn {
+                by: Some(ThisWayCause::Milled),
+                ..
+            }
+        )),
+        "{:?}",
+        pool.properties
     );
 }
 
-/// CR 118.9: the second silent-drop guard, on a qualifier shape the
+/// CR 118.9: the silent-drop guard, on a qualifier shape the
 /// first cut did not even recognise as a qualifier.
 ///
 /// Eye of Duskmantle must stay unsupported. Two clauses would be dropped if it

@@ -45,6 +45,7 @@ fn zone_changed_event(object_id: ObjectId, from: Zone, to: Zone) -> GameEvent {
         to,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Test Source".to_string(),
             core_types: vec![CoreType::Enchantment],
             subtypes: vec![],

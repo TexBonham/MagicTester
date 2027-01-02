@@ -21,12 +21,13 @@ mod zone_change_reflexive;
 pub(crate) use search::parse_search_name_reference_suffix;
 
 pub(crate) use lower::{
-    capitalize, convert_terminal_attachment_host_reference, lower_effect_chain_ir,
-    parse_controls_permanent_object, parse_copy_gains_haste_and_quoted_grant,
-    parse_counter_suffix_body_combinator, parse_countless_counter_element,
-    parse_with_counters_suffix, parse_with_counters_suffix_spanned,
-    player_lookback_relative_clause_owns_suffix, publishes_chain_created_referent,
-    strip_trailing_duration, strip_trailing_where_x, PrintedTargetWord,
+    capitalize, convert_attachment_host_references, convert_mode_attachment_host_references,
+    lower_effect_chain_ir, parse_controls_permanent_object,
+    parse_copy_gains_haste_and_quoted_grant, parse_counter_suffix_body_combinator,
+    parse_countless_counter_element, parse_with_counters_suffix,
+    parse_with_counters_suffix_spanned, player_lookback_relative_clause_owns_suffix,
+    publishes_chain_created_referent, strip_trailing_duration, strip_trailing_where_x,
+    PrintedTargetWord,
 };
 // pub(super) re-exports used by sibling submodules via `super::fn_name()`.
 pub(super) use lower::{
@@ -19449,6 +19450,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -24914,6 +24916,16 @@ fn try_parse_gain_energy(
     if rest.is_empty() || rest == "." {
         return Some(clause);
     }
+    // CR 107.3i: "you get X {E}, where X is that excess damage" (Overclocked Electromancer).
+    if let Ok((definition, _)) = tag::<_, _, OracleError<'_>>(", where x is ").parse(rest) {
+        let definition = definition.trim_end_matches('.');
+        let antecedents = ctx.player_antecedents();
+        clause.effect = Effect::GainEnergy {
+            amount: WhereXBinding::new(Some(definition), &antecedents)
+                .resolve_quantity(definition)?,
+        };
+        return Some(clause);
+    }
     if let Some(continuation) = parse_energy_gain_continuation(rest) {
         let lowered = {
             let ir = parse_effect_chain_ir_with_damage_context(
@@ -29257,6 +29269,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::StartingDeckSize { .. }
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::PreventionDamageAmount { basis: _ }
             | QuantityRef::TriggeringScryBottomCount
@@ -43784,6 +43797,31 @@ fn add_target_filter_properties(
     }
 }
 
+/// Binds an "it" that nothing bound yet, in "that shares a card type with it", to `referent`.
+fn bind_shared_quality_pronoun(filter: &mut TargetFilter, referent: &TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            for prop in &mut typed.properties {
+                if let FilterProp::SharesQuality {
+                    reference: Some(reference),
+                    ..
+                } = prop
+                {
+                    if **reference == TargetFilter::ParentTarget {
+                        **reference = referent.clone();
+                    }
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for filter in filters {
+                bind_shared_quality_pronoun(filter, referent);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn apply_cast_target_suffixes(filter: &mut TargetFilter, rest: &str) {
     type E<'a> = OracleError<'a>;
 
@@ -45800,6 +45838,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
     });
     if cast_filter_has_typed_leaf(&filter) {
         apply_cast_target_suffixes(&mut filter, rest);
+        // CR 608.2k: "Whenever you cast your first instant or sorcery spell each turn, you may cast
+        // a spell … that shares a card type with it" (Baral and Kari Zev): the filter is read
+        // without the trigger, whose spell "it" is.
+        if ctx.object_pronoun_ref == Some(TargetFilter::TriggeringSource) {
+            bind_shared_quality_pronoun(&mut filter, &TargetFilter::TriggeringSource);
+        }
         // CR 400.3 + CR 115.1: "cast … from that player's graveyard" casts from
         // the graveyard of the player "that player" names, and a graveyard
         // holds only its owner's cards. `scan_zone_phrase` reads the possessive
@@ -47813,7 +47857,7 @@ fn parse_core_type_list(rest: &str) -> Option<Vec<CoreType>> {
 }
 
 /// CR 205.2a: "a card type other than <list>" is a positive complement of
-/// the engine's generic seven-type policy. This recognizer is all-consuming so
+/// the generic choice (`CoreType::CHOOSABLE_TYPES`). This recognizer is all-consuming so
 /// an incomplete tail cannot fall through to the bare generic card-type arm.
 fn parse_card_type_other_than(rest: &str) -> Option<Vec<CoreType>> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("a card type other than ")
@@ -52075,10 +52119,29 @@ pub(super) fn reject_unbound_life_loss_in_effect(effect: &mut Effect) -> std::op
     std::ops::ControlFlow::Continue(())
 }
 
-pub(crate) fn reject_unbound_life_loss_difference(parsed: &mut super::oracle::ParsedAbilities) {
+/// CR 613.4c: "+N/+M" belongs to the creatures that its subject names. The predicate is read
+/// without the subject, which the clause then supplies; where that wasn't read ("creatures of the
+/// creature type of your choice", "the blocking creature") the pump would hit nothing at all.
+fn reject_pump_without_subject(effect: &mut Effect) {
+    if matches!(
+        effect,
+        Effect::Pump {
+            target: TargetFilter::Any,
+            ..
+        }
+    ) {
+        *effect = Effect::unimplemented("get", "power and toughness for a subject that isn't read");
+    }
+}
+
+/// The last look at the finished abilities: an amount or a subject that no later step supplied.
+pub(crate) fn reject_unsupplied_operands(parsed: &mut super::oracle::ParsedAbilities) {
     use crate::types::ability_visit::effects_mut;
 
-    let mut reject = reject_unbound_life_loss_in_effect;
+    let mut reject = |effect: &mut Effect| {
+        reject_pump_without_subject(effect);
+        reject_unbound_life_loss_in_effect(effect)
+    };
     for ability in &mut parsed.abilities {
         let _ = effects_mut::visit_ability_def(ability, &mut reject);
     }
@@ -62482,6 +62545,7 @@ fn parse_effect_chain_ir_body(
             // as `trigger_zone_change`.
             trigger_condition_objects: ctx.trigger_condition_objects,
             life_gain_player: ctx.life_gain_player.clone(),
+            excess_damage: ctx.excess_damage.clone(),
             departure_subject_noun: ctx.departure_subject_noun,
             prior_trigger_body_object_target: ctx.prior_trigger_body_object_target,
             // CR 701.38a + CR 608.2c: a caller-bound count belongs to the first

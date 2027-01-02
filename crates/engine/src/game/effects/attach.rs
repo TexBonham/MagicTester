@@ -6027,6 +6027,7 @@ mod tests {
 
         state.zone_changes_this_turn.push_back(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             attachments: vec![AttachmentSnapshot {
                 object_id: old_equipment,
                 identity: None,
@@ -6037,6 +6038,7 @@ mod tests {
         });
         state.zone_changes_this_turn.push_back(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             attachments: vec![AttachmentSnapshot {
                 object_id: new_equipment,
                 identity: None,

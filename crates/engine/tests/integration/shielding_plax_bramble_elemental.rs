@@ -52,7 +52,8 @@ fn is_enchanted_creature_opponent_restriction(def: &StaticDefinition) -> bool {
     matches!(
         def.mode,
         StaticMode::CantBeTargeted {
-            who: ProhibitionScope::Opponents
+            who: ProhibitionScope::Opponents,
+            ..
         }
     ) && matches!(
         &def.affected,
@@ -1217,7 +1218,8 @@ fn gated_attached_targeting_allows_after_the_condition_ceases() {
             .any(|def| matches!(
                 def.mode,
                 StaticMode::CantBeTargeted {
-                    who: ProhibitionScope::Opponents
+                    who: ProhibitionScope::Opponents,
+                    ..
                 }
             ) && def.condition.is_some()),
         "the actual cast Aura must carry the conditional scoped restriction"
@@ -1314,7 +1316,8 @@ Target creature can't be the target of spells or abilities your opponents contro
                     m,
                     engine::types::ability::ContinuousModification::AddStaticMode {
                         mode: StaticMode::CantBeTargeted {
-                            who: ProhibitionScope::Opponents
+                            who: ProhibitionScope::Opponents,
+                            ..
                         }
                     }
                 ))),
@@ -2081,7 +2084,8 @@ fn released_save_of_mirrorworks_copy_restores_executable_restriction() {
             .any(|def| matches!(
                 def.mode,
                 StaticMode::CantBeTargeted {
-                    who: ProhibitionScope::AllPlayers
+                    who: ProhibitionScope::AllPlayers,
+                    ..
                 }
             ) && def.affected == Some(TargetFilter::SelfRef)),
         "unit-form mode restores executable; historical subject preserved: {:?}",

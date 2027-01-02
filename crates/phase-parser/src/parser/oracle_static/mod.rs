@@ -279,7 +279,9 @@ pub(crate) fn parse_static_line_ir(text: &str) -> Option<StaticIr> {
 /// `ObjectScope::Anaphoric`, of which none survive the first pass, and the
 /// counter-kind census's `SelfRef` pronoun placeholder only when binding it to
 /// the recipient — the rewritten filter is no longer `SelfRef`, and a
-/// self-scoped static leaves `SelfRef` as it is, so a second pass is a no-op. A
+/// self-scoped static leaves `SelfRef` as it is, so a second pass is a no-op;
+/// `exclude_the_attachment_from_its_own_kind` leaves no `Another` behind that it
+/// would rewrite again. A
 /// non-idempotent transform added here would silently double-apply across every
 /// such site.
 pub(crate) fn lower_static_ir(ir: &StaticIr) -> crate::types::ability::StaticDefinition {
@@ -290,6 +292,7 @@ pub(crate) fn lower_static_ir(ir: &StaticIr) -> crate::types::ability::StaticDef
     // builder has produced its definition — so the transform is single-authority
     // rather than repeated in anthem / type_change / grammar.
     shared::bind_counter_anaphor_to_recipient(&mut def);
+    shared::exclude_the_attachment_from_its_own_kind(&mut def);
     def
 }
 

@@ -626,7 +626,9 @@ pub fn find_first_target_filter_in_chain(ability: &ResolvedAbility) -> Option<&T
     announced_child_links(ability).find_map(|(_, child, disposition)| match disposition {
         AnnouncementDisposition::Declare => find_first_target_filter_in_chain(child),
         AnnouncementDisposition::Inherited => find_first_announced_filter_below(child),
-        AnnouncementDisposition::AfterDeferred => find_first_filter_after_deferred(child),
+        AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
+            find_first_filter_after_deferred(child)
+        }
     })
 }
 
@@ -634,17 +636,18 @@ fn find_first_announced_filter_below(ability: &ResolvedAbility) -> Option<&Targe
     announced_child_links(ability).find_map(|(_, child, disposition)| match disposition {
         AnnouncementDisposition::Declare => find_first_target_filter_in_chain(child),
         AnnouncementDisposition::Inherited => find_first_announced_filter_below(child),
-        AnnouncementDisposition::AfterDeferred => find_first_filter_after_deferred(child),
+        AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
+            find_first_filter_after_deferred(child)
+        }
     })
 }
 
 fn find_first_filter_after_deferred(ability: &ResolvedAbility) -> Option<&TargetFilter> {
     match after_deferred_disposition(ability)? {
         AnnouncementDisposition::Declare => find_first_target_filter_in_chain(ability),
-        AnnouncementDisposition::AfterDeferred => ability
-            .sub_ability
-            .as_deref()
-            .and_then(find_first_filter_after_deferred),
+        AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
+            below_skipped(ability).and_then(|(_, next)| find_first_filter_after_deferred(next))
+        }
         AnnouncementDisposition::Inherited => find_first_announced_filter_below(ability),
     }
 }
@@ -710,7 +713,7 @@ struct SlotAccumulator {
     /// CR 601.2c: the absolute slot offset at which each multi-target node's own
     /// group ends in this walk (its sub-chain, later sibling coin outcomes and
     /// ancestor continuations all start at or after it), keyed by node address
-    /// like `multi_target_pools`. Recorded only in coin mode.
+    /// like `multi_target_pools`. Read by `AnnouncedGroupEnds`.
     multi_target_group_ends: Vec<(*const ResolvedAbility, usize)>,
 }
 
@@ -805,10 +808,9 @@ impl SlotAccumulator {
     }
 
     /// Records where `ability`'s own slot group ends, i.e. the current slot
-    /// count once the node has pushed all of its own slots. Coin mode only
-    /// (`declarations` is `Some` exactly for coin chains).
+    /// count once the node has pushed all of its own slots.
     fn record_group_end(&mut self, ability: &ResolvedAbility) {
-        if self.declarations.is_some() && ability.multi_target.is_some() {
+        if ability.multi_target.is_some() {
             self.multi_target_group_ends
                 .push((std::ptr::from_ref(ability), self.slots.len()));
         }
@@ -1089,24 +1091,16 @@ pub fn additional_cost_instead_spell_has_legal_targets(
 /// modes' slots.
 ///
 /// The resulting slots are slot-for-slot identical (order and count) to the
-/// whole-chain `build_target_slots(&build_chained_resolved(...))` pass for every
-/// current card, which the resolver relies on because it consumes the COMBINED
+/// whole-chain `build_target_slots(&build_chained_resolved(...))` pass, which the
+/// resolver relies on because it consumes the COMBINED
 /// chain and maps selected targets back by slot index. ExchangeControl,
 /// ExchangeLifeTotals and Fight head modes descend through the shared child
-/// routing, so later modes retain their declarations.
+/// routing, and whatever a mode leaves for its resolution ends at the next
+/// mode's root (`after_deferred_disposition`), so later modes retain their
+/// declarations.
 ///
-/// One divergence remains: a deferred-effect-head mode
-/// (Scry/Dig/Surveil/Choose/ChooseCard/SearchLibrary/RevealHand)
-/// immediately followed in sorted order by a
-///      targeting skip-stack mode (ChangeZone/Shuffle/PutAtLibraryPosition): the
-///      whole-chain pass routes the following mode through
-///      `collect_target_slots_after_deferred_effect` (applying
-///      `skips_stack_targets_after_deferred_effect`), but this per-mode build
-///      collects it via plain `collect_target_slots`, so it may surface one
-///      extra slot. (0 cards.)
-///
-/// A `debug_assert_eq!` below catches that divergence should a mode
-/// combination reach it.
+/// A `debug_assert_eq!` below catches a divergence should a mode
+/// combination reach one.
 ///
 /// Indices are sorted (printed order, CR 608.2c) to match
 /// `build_chained_resolved`; duplicate indices (CR 700.2d) repeat the mode.
@@ -4195,8 +4189,20 @@ fn announced_partition_mismatch() -> EngineError {
 /// CR 601.2c: chains whose multi-target windows end at the reconstructed
 /// announced group boundaries, and whose bulk declarations are therefore
 /// read positionally (every chain entry point uses this one gate).
+///
+/// A "for each opponent, … up to one target" behind another instruction (Tasha, the
+/// Witch Queen) is one of them: its group holds two slots for each opponent, which the
+/// number of its targets doesn't tell.
 fn chain_needs_announced_group_ends(ability: &ResolvedAbility) -> bool {
-    chain_has_coin_branches(ability) && chain_has_multi_target_node(ability)
+    chain_has_multi_target_node(ability)
+        && (chain_has_coin_branches(ability) || chain_has_nested_fanout(ability))
+}
+
+/// CR 115.1 + CR 601.2c: whether an instruction behind the first one targets for each player.
+fn chain_has_nested_fanout(ability: &ResolvedAbility) -> bool {
+    ability.child_links().any(|(_, child)| {
+        per_player_target_fanout_population(child).is_some() || chain_has_nested_fanout(child)
+    })
 }
 
 pub(super) fn chain_has_multi_target_node(ability: &ResolvedAbility) -> bool {
@@ -4219,9 +4225,9 @@ pub fn assign_selected_slots_in_chain(
         return Ok(());
     }
     clear_chosen_target_slots(ability);
-    // CR 601.2c: built from the unassigned tree the announcement saw. Only coin
-    // chains with a multi-target node need it; every other chain keeps the
-    // established sub-chain recount in the multi-target window.
+    // CR 601.2c: built from the unassigned tree the announcement saw. Only the chains
+    // named there need it; every other chain keeps the established sub-chain recount
+    // in the multi-target window.
     let announced = chain_needs_announced_group_ends(ability)
         .then(|| AnnouncedGroupEnds::build(state, ability))
         .transpose()?;
@@ -7613,7 +7619,7 @@ fn collect_sub_chain_slots(
         let result = match disposition {
             AnnouncementDisposition::Declare => collect_target_slots(state, child, acc),
             AnnouncementDisposition::Inherited => collect_sub_chain_slots(state, child, acc),
-            AnnouncementDisposition::AfterDeferred => {
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
                 collect_target_slots_after_deferred_effect(state, Some(child), acc)
             }
         };
@@ -9895,7 +9901,7 @@ fn collect_sub_chain_slot_specs(
             AnnouncementDisposition::Inherited => {
                 collect_sub_chain_slot_specs(state, child, specs, next_instance, pools)
             }
-            AnnouncementDisposition::AfterDeferred => {
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
                 collect_target_slot_specs_after_deferred_effect(
                     state,
                     Some(child),
@@ -11365,17 +11371,70 @@ fn skips_stack_targets_after_deferred_effect(effect: &Effect) -> bool {
 enum AnnouncementDisposition {
     Declare,
     Inherited,
+    /// The node continues the deferred choice before it; the one below it may declare.
     AfterDeferred,
+    /// CR 700.2: the rest of this mode is left for the resolution, but another chosen mode
+    /// follows ("target player mills three cards, then you return a land card" and "target
+    /// creature gets -3/-1", Witherbloom Command).
+    BeforeNextMode,
+}
+
+impl AnnouncementDisposition {
+    /// Whether the walk passes over the node and goes on at [`below_skipped`].
+    fn skips_node(self) -> bool {
+        match self {
+            Self::AfterDeferred | Self::BeforeNextMode => true,
+            Self::Declare | Self::Inherited => false,
+        }
+    }
 }
 
 fn after_deferred_disposition(node: &ResolvedAbility) -> Option<AnnouncementDisposition> {
     if defers_conditional_target_selection(node) {
-        None
-    } else if skips_stack_targets_after_deferred_effect(&node.effect) {
+        before_next_mode(node)
+    } else if node.modal_instruction_ordinal.is_none()
+        && skips_stack_targets_after_deferred_effect(&node.effect)
+    {
         Some(AnnouncementDisposition::AfterDeferred)
     } else {
+        // CR 700.2: the root of a mode begins an instruction of its own, whatever choice the mode
+        // before it left open ("search your library …" and "return target artifact card", Scour
+        // for Scrap).
         Some(AnnouncementDisposition::Declare)
     }
+}
+
+fn before_next_mode(node: &ResolvedAbility) -> Option<AnnouncementDisposition> {
+    next_mode_root(node).map(|_| AnnouncementDisposition::BeforeNextMode)
+}
+
+/// CR 700.2 + CR 608.2c: the next chosen mode below `node`, and how many `sub_ability` steps
+/// away its root is.
+fn next_mode_root(node: &ResolvedAbility) -> Option<(usize, &ResolvedAbility)> {
+    std::iter::successors(node.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .zip(1..)
+    .find_map(|(node, steps)| {
+        node.modal_instruction_ordinal
+            .is_some()
+            .then_some((steps, node))
+    })
+}
+
+/// Where the walk goes on below a node that [`AnnouncementDisposition::skips_node`], and how many
+/// `sub_ability` steps away that is.
+fn below_skipped(node: &ResolvedAbility) -> Option<(usize, &ResolvedAbility)> {
+    match after_deferred_disposition(node)? {
+        AnnouncementDisposition::AfterDeferred => node.sub_ability.as_deref().map(|next| (1, next)),
+        AnnouncementDisposition::BeforeNextMode => next_mode_root(node),
+        AnnouncementDisposition::Declare | AnnouncementDisposition::Inherited => None,
+    }
+}
+
+fn below_skipped_mut(node: &mut ResolvedAbility) -> Option<&mut ResolvedAbility> {
+    let (steps, _) = below_skipped(node)?;
+    (0..steps).try_fold(node, |node, _| node.sub_ability.as_deref_mut())
 }
 
 fn announcement_child_disposition(
@@ -11396,7 +11455,7 @@ fn announcement_child_disposition(
             if defers_sub_ability_target_selection(&parent.effect) {
                 after_deferred_disposition(child)
             } else if defers_conditional_target_selection(child) {
-                None
+                before_next_mode(child)
             } else if rider_entries_are_inherited(parent, child) {
                 Some(AnnouncementDisposition::Inherited)
             } else {
@@ -11458,12 +11517,13 @@ pub(crate) fn walk_announced_nodes<'a>(
         disposition: AnnouncementDisposition,
         visit: &mut impl FnMut(&'a ResolvedAbility, &[ChainStep]),
     ) {
-        if disposition == AnnouncementDisposition::AfterDeferred {
-            if let Some(sub) = node.sub_ability.as_deref() {
-                if let Some(next) = after_deferred_disposition(sub) {
-                    path.push(ChainStep::SubAbility);
-                    go(sub, path, next, visit);
-                    path.pop();
+        if disposition.skips_node() {
+            if let Some((steps, next)) = below_skipped(node) {
+                if let Some(disposition) = after_deferred_disposition(next) {
+                    let here = path.len();
+                    path.extend(std::iter::repeat_n(ChainStep::SubAbility, steps));
+                    go(next, path, disposition, visit);
+                    path.truncate(here);
                 }
             }
             return;
@@ -11500,10 +11560,10 @@ pub(crate) fn walk_announced_nodes_mut(
         disposition: AnnouncementDisposition,
         visit: &mut impl FnMut(&mut ResolvedAbility),
     ) {
-        if disposition == AnnouncementDisposition::AfterDeferred {
-            if let Some(sub) = node.sub_ability.as_deref_mut() {
-                if let Some(next) = after_deferred_disposition(sub) {
-                    go(sub, next, visit);
+        if disposition.skips_node() {
+            if let Some(next) = below_skipped_mut(node) {
+                if let Some(disposition) = after_deferred_disposition(next) {
+                    go(next, disposition, visit);
                 }
             }
             return;
@@ -11531,17 +11591,18 @@ fn collect_target_slots_after_deferred_effect(
     let Some(sub_ability) = sub_ability else {
         return Ok(());
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return Ok(());
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
-        acc.path.push(ChainStep::SubAbility);
-        let result = collect_target_slots_after_deferred_effect(
-            state,
-            sub_ability.sub_ability.as_deref(),
-            acc,
-        );
-        acc.path.pop();
+    };
+    if disposition.skips_node() {
+        let Some((steps, next)) = below_skipped(sub_ability) else {
+            return Ok(());
+        };
+        let here = acc.path.len();
+        acc.path
+            .extend(std::iter::repeat_n(ChainStep::SubAbility, steps));
+        let result = collect_target_slots_after_deferred_effect(state, Some(next), acc);
+        acc.path.truncate(here);
         return result;
     }
     collect_target_slots(state, sub_ability, acc)
@@ -11557,20 +11618,24 @@ fn collect_target_slot_specs_after_deferred_effect(
     let Some(sub_ability) = sub_ability else {
         return;
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return;
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
+    };
+    if disposition.skips_node() {
+        let Some((steps, next)) = below_skipped(sub_ability) else {
+            return;
+        };
         let start = specs.len();
         collect_target_slot_specs_after_deferred_effect(
             state,
-            sub_ability.sub_ability.as_deref(),
+            Some(next),
             specs,
             next_instance,
             pools,
         );
         for spec in &mut specs[start..] {
-            spec.path.insert(0, ChainStep::SubAbility);
+            spec.path
+                .splice(0..0, std::iter::repeat_n(ChainStep::SubAbility, steps));
         }
         return;
     }
@@ -13800,7 +13865,7 @@ fn assign_sub_chain_targets(
                 }
                 assign_sub_chain_targets(state, child, targets, next_target)?;
             }
-            AnnouncementDisposition::AfterDeferred => {
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
                 assign_targets_after_deferred_effect(state, Some(child), targets, next_target)?
             }
         }
@@ -14196,8 +14261,8 @@ fn assign_selected_slots_recursive(
             // choice, so a multi-target node receives exactly the declared slots of
             // its own slot group. CR 601.2c also fixes that number once announced.
             //
-            // Coin chains (`announced` is `Some`): the window ends at the group
-            // boundary the root walk reconstructed at assignment time with the
+            // Coin chains and nested fan-outs (`announced` is `Some`): the window ends
+            // at the group boundary the root walk reconstructed at assignment time with the
             // complete declaration prefix. A recount of this node's sub-chain alone
             // both lacks the coin outcome's lexical antecedent (CR 608.2c) and
             // ignores the sibling outcomes and continuation that follow this node
@@ -14304,13 +14369,15 @@ fn assign_sub_chain_selected_slots(
                     announced,
                 )?;
             }
-            AnnouncementDisposition::AfterDeferred => assign_selected_slots_after_deferred_effect(
-                state,
-                Some(child),
-                selected_slots,
-                next_slot,
-                announced,
-            )?,
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
+                assign_selected_slots_after_deferred_effect(
+                    state,
+                    Some(child),
+                    selected_slots,
+                    next_slot,
+                    announced,
+                )?
+            }
         }
     }
     Ok(())
@@ -14325,13 +14392,13 @@ fn assign_targets_after_deferred_effect(
     let Some(sub_ability) = sub_ability else {
         return Ok(());
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return Ok(());
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
+    };
+    if disposition.skips_node() {
         return assign_targets_after_deferred_effect(
             state,
-            sub_ability.sub_ability.as_deref_mut(),
+            below_skipped_mut(sub_ability),
             targets,
             next_target,
         );
@@ -14349,13 +14416,13 @@ fn assign_selected_slots_after_deferred_effect(
     let Some(sub_ability) = sub_ability else {
         return Ok(());
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return Ok(());
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
+    };
+    if disposition.skips_node() {
         return assign_selected_slots_after_deferred_effect(
             state,
-            sub_ability.sub_ability.as_deref_mut(),
+            below_skipped_mut(sub_ability),
             selected_slots,
             next_slot,
             announced,
@@ -14864,7 +14931,7 @@ fn chain_has_target_sink_below(ability: &ResolvedAbility) -> bool {
     announced_child_links(ability).any(|(_, child, disposition)| match disposition {
         AnnouncementDisposition::Declare => chain_has_target_sink(child),
         AnnouncementDisposition::Inherited => chain_has_target_sink_below(child),
-        AnnouncementDisposition::AfterDeferred => {
+        AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
             chain_has_target_sink_after_deferred_effect(Some(child))
         }
     })
@@ -14874,11 +14941,13 @@ fn chain_has_target_sink_after_deferred_effect(sub_ability: Option<&ResolvedAbil
     let Some(sub_ability) = sub_ability else {
         return false;
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return false;
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
-        return chain_has_target_sink_after_deferred_effect(sub_ability.sub_ability.as_deref());
+    };
+    if disposition.skips_node() {
+        return chain_has_target_sink_after_deferred_effect(
+            below_skipped(sub_ability).map(|(_, next)| next),
+        );
     }
     chain_has_target_sink(sub_ability)
 }
@@ -15700,14 +15769,9 @@ fn descend_retarget_slots(
             AnnouncementDisposition::Inherited => {
                 descend_retarget_slots(child, &child_path, declared, bindings, next_run)
             }
-            AnnouncementDisposition::AfterDeferred => {
-                // The route already names the skipped immediate child.
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
                 descend_retarget_slots_after_deferred_effect(
-                    child.sub_ability.as_deref(),
-                    &child_path,
-                    declared,
-                    bindings,
-                    next_run,
+                    child, child_path, declared, bindings, next_run,
                 );
             }
         }
@@ -15721,33 +15785,27 @@ fn descend_retarget_slots(
 /// WITHOUT emitting a binding for the skipped node, until it lands on a node
 /// whose own slots (if any) are emitted and whose further chain is descended
 /// through the ordinary path above.
+///
+/// `node` is at `path`.
 fn descend_retarget_slots_after_deferred_effect(
-    sub_ability: Option<&ResolvedAbility>,
-    path: &[ChainStep],
+    node: &ResolvedAbility,
+    mut path: Vec<ChainStep>,
     declared: &DeclaredPositions,
     bindings: &mut Vec<RetargetSlotBinding>,
     next_run: &mut usize,
 ) {
-    let Some(sub) = sub_ability else {
+    let Some(disposition) = after_deferred_disposition(node) else {
         return;
     };
-    if after_deferred_disposition(sub).is_none() {
+    if disposition.skips_node() {
+        if let Some((steps, next)) = below_skipped(node) {
+            path.extend(std::iter::repeat_n(ChainStep::SubAbility, steps));
+            descend_retarget_slots_after_deferred_effect(next, path, declared, bindings, next_run);
+        }
         return;
     }
-    let mut sub_path = path.to_vec();
-    sub_path.push(ChainStep::SubAbility);
-    if after_deferred_disposition(sub) == Some(AnnouncementDisposition::AfterDeferred) {
-        descend_retarget_slots_after_deferred_effect(
-            sub.sub_ability.as_deref(),
-            &sub_path,
-            declared,
-            bindings,
-            next_run,
-        );
-        return;
-    }
-    emit_node(sub, &sub_path, false, declared, bindings, next_run);
-    descend_retarget_slots(sub, &sub_path, declared, bindings, next_run);
+    emit_node(node, &path, false, declared, bindings, next_run);
+    descend_retarget_slots(node, &path, declared, bindings, next_run);
 }
 
 pub fn chain_retarget_slots(ability: &ResolvedAbility) -> Vec<RetargetSlotBinding> {
@@ -17057,7 +17115,8 @@ fn minimum_targets_in_chain(state: &GameState, ability: &ResolvedAbility) -> usi
     // from an earlier multi-target sibling. Ordinary conditional and paid-cost
     // continuations still announce their targets while the ability is stacked.
     if defers_conditional_target_selection(ability) {
-        return 0;
+        return next_mode_root(ability)
+            .map_or(0, |(_, mode)| minimum_targets_in_chain(state, mode));
     }
     // CR 608.2c + CR 115.10a: a plural chosen-group reader consumes the
     // already-announced group and therefore owns no local target slot. Its
@@ -17292,7 +17351,7 @@ fn minimum_targets_below(state: &GameState, ability: &ResolvedAbility) -> usize 
         .map(|(_, child, disposition)| match disposition {
             AnnouncementDisposition::Declare => minimum_targets_in_chain(state, child),
             AnnouncementDisposition::Inherited => minimum_targets_below(state, child),
-            AnnouncementDisposition::AfterDeferred => {
+            AnnouncementDisposition::AfterDeferred | AnnouncementDisposition::BeforeNextMode => {
                 minimum_targets_after_deferred_effect(state, Some(child))
             }
         })
@@ -17306,11 +17365,14 @@ fn minimum_targets_after_deferred_effect(
     let Some(sub_ability) = sub_ability else {
         return 0;
     };
-    if after_deferred_disposition(sub_ability).is_none() {
+    let Some(disposition) = after_deferred_disposition(sub_ability) else {
         return 0;
-    }
-    if after_deferred_disposition(sub_ability) == Some(AnnouncementDisposition::AfterDeferred) {
-        return minimum_targets_after_deferred_effect(state, sub_ability.sub_ability.as_deref());
+    };
+    if disposition.skips_node() {
+        return minimum_targets_after_deferred_effect(
+            state,
+            below_skipped(sub_ability).map(|(_, next)| next),
+        );
     }
     minimum_targets_in_chain(state, sub_ability)
 }

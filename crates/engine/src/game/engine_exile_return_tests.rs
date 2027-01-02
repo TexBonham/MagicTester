@@ -46,6 +46,7 @@ fn exile_return_source_leaves_battlefield_returns_exiled_card() {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Banishing Light".to_string(),
             ..ZoneChangeRecord::test_minimal(source_id, Some(Zone::Battlefield), Zone::Graveyard)
         }),
@@ -198,6 +199,7 @@ fn exile_return_to_hand_when_exiled_from_hand() {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Deep-Cavern Bat".to_string(),
             ..ZoneChangeRecord::test_minimal(source_id, Some(Zone::Battlefield), Zone::Graveyard)
         }),
@@ -257,6 +259,7 @@ fn exile_return_card_already_gone_no_error() {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Source".to_string(),
             ..ZoneChangeRecord::test_minimal(source_id, Some(Zone::Battlefield), Zone::Graveyard)
         }),
@@ -330,6 +333,7 @@ fn exile_return_link_removed_after_return() {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Source".to_string(),
             ..ZoneChangeRecord::test_minimal(source_id, Some(Zone::Battlefield), Zone::Graveyard)
         }),
@@ -1563,6 +1567,7 @@ fn source_leaves_battlefield_event(source_id: ObjectId) -> GameEvent {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Aura Source".to_string(),
             ..ZoneChangeRecord::test_minimal(source_id, Some(Zone::Battlefield), Zone::Graveyard)
         }),

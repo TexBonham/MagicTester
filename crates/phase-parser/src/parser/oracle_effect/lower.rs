@@ -3473,17 +3473,15 @@ pub(crate) enum PrintedTargetWord {
 
 impl PrintedTargetWord {
     pub(crate) fn from_clauses(clauses: &[ClauseIr]) -> Self {
-        let present = clauses.iter().any(|clause| {
-            nom_primitives::scan_contains(
-                &clause
-                    .source
-                    .fragment()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase(),
-                "target ",
-            )
-        });
-        if present {
+        Self::from_texts(
+            clauses
+                .iter()
+                .map(|clause| clause.source.fragment().unwrap_or_default()),
+        )
+    }
+
+    fn from_texts<'a>(mut texts: impl Iterator<Item = &'a str>) -> Self {
+        if texts.any(|text| nom_primitives::scan_contains(&text.to_ascii_lowercase(), "target ")) {
             Self::Present
         } else {
             Self::Absent
@@ -3500,143 +3498,79 @@ impl PrintedTargetWord {
 /// (`targeting::bind_resolution_attachment_hosts`).
 ///
 /// Applied to the card's own fully composed ability (after every document
-/// relation), when the host instruction heads the ability and every
-/// instruction after it is a host follower (`is_parent_anaphor_follower`):
-/// one that acts on that host or its controller or owner through "it", "that
-/// permanent" or "that land's controller", and through nothing else (a later
-/// sentence that only modifies the head, "That creature can't be
-/// regenerated.", folds into the same node). CR 608.2c: those followers read
-/// the host the head bound. When the head cannot act on the host (departed or
-/// phased out) it does nothing; CR 608.2h: followers that read only the host's
-/// controller or owner read its information (last known for a departed host),
-/// and followers that need the host itself do nothing
-/// (`effects::resolve_chain_body`). A chain with any other follower, one that
-/// acts on its own subject or reads the host some other way (as a damage
-/// source, or as a number through an object scope), keeps its stack-time
-/// target, as do donor shapes ("becomes a copy of", "gains all activated
-/// abilities of" the host). A host read through a filter-embedded
-/// `ObjectCount { controller: ParentTargetController }` is not seen here;
-/// Observed Stasis keeps its stack-time target because its follower's operand (the
-/// drawing player) is not a host anaphor (`is_parent_anaphor_follower`).
-pub(crate) fn convert_terminal_attachment_host_reference(
+/// relation), to every host instruction in it: the head, one behind a payment
+/// ("you may pay {3}. If you do, tap enchanted permanent"), and one in a branch;
+/// [`convert_mode_attachment_host_references`] does the modes. CR 608.2c: the
+/// instructions after it read the host it bound ("it", "that land's
+/// controller", "equal to its power"). When it cannot act
+/// on the host (departed or phased out) it does nothing; CR 608.2h: the
+/// instructions after it that need the host do nothing either, and those that
+/// don't are carried out (`effects::resolve_chain_body`). Donor shapes
+/// ("becomes a copy of", "gains all activated abilities of" the host) keep
+/// their stack-time target, and so does an ability with a CR 614.15
+/// self-replacement ("... instead"), whose two host instructions are one.
+pub(crate) fn convert_attachment_host_references(
     def: &mut AbilityDefinition,
     printed: PrintedTargetWord,
 ) {
-    if def.else_ability.is_some()
-        || def.modal.is_some()
-        || !def.mode_abilities.is_empty()
-        || def.target_choice_timing != TargetChoiceTiming::Stack
-        || def.effect.attachment_host_slot() != crate::types::ability::AttachmentHostSlot::Operand
-        || !std::iter::successors(def.sub_ability.as_deref(), |node| {
-            node.sub_ability.as_deref()
-        })
-        .all(is_parent_anaphor_follower)
-    {
-        return;
-    }
-    if printed == PrintedTargetWord::Absent
-        && def
-            .effect
-            .target_filter()
-            .is_some_and(TargetFilter::contains_source_attachment_host)
-    {
-        def.target_choice_timing = TargetChoiceTiming::Resolution;
+    if printed == PrintedTargetWord::Absent && !replaces_an_instruction(def) {
+        bind_attachment_hosts_on_resolution(def);
     }
 }
 
-/// CR 608.2c: a node after a host instruction that announces no choice of its
-/// own and names exactly the host — "it" / "that permanent" (`ParentTarget`),
-/// "its controller" / "that land's controller" (`ParentTargetController`) or
-/// "its owner" (`ParentTargetOwner`) — in its operand slot and in every slot
-/// `effect_parent_ref_slots` surfaces, and reads no object some other way
-/// (`reads_object_beyond_slots`).
-fn is_parent_anaphor_follower(node: &AbilityDefinition) -> bool {
-    node.else_ability.is_none()
-        && node.modal.is_none()
-        && node.mode_abilities.is_empty()
-        && node.target_choice_timing == TargetChoiceTiming::Stack
-        && node.effect.target_filter().is_some_and(is_host_anaphor)
-        && crate::types::ability::effect_parent_ref_slots(&node.effect)
-            .into_iter()
-            .all(is_host_anaphor)
-        && !reads_object_beyond_slots(node)
-}
-
-/// CR 120.1 + CR 608.2c + CR 608.2h: whether a node reads an object other than
-/// through its object slots: as the source of the damage it deals ("It deals
-/// damage equal to its power to its controller": the object that deals damage
-/// is its source), or as a number in its effect or its condition that reads an
-/// object the chain's targets supply ("equal to its power", "where X is its
-/// mana value", "equal to that creature's power"). The host binding fills only
-/// the node's slots, so such a node keeps its stack-time target.
-fn reads_object_beyond_slots(node: &AbilityDefinition) -> bool {
-    if matches!(
-        *node.effect,
-        Effect::DealDamage {
-            damage_source: Some(_),
-            ..
+/// CR 700.2 + CR 115.10a: [`convert_attachment_host_references`] for the modes of an activated or
+/// triggered ability, each by its own printed text: "target" in one mode of Umezawa's Jitte says
+/// nothing about the equipped creature of another.
+pub(crate) fn convert_mode_attachment_host_references(def: &mut AbilityDefinition) {
+    if let Some(modal) = &def.modal {
+        for (mode, text) in def.mode_abilities.iter_mut().zip(&modal.mode_descriptions) {
+            let printed = PrintedTargetWord::from_texts(std::iter::once(text.as_str()));
+            convert_attachment_host_references(mode, printed);
         }
-    ) {
-        return true;
     }
-    let mut reads = false;
-    node.effect.for_each_quantity_expr(&mut |quantity| {
-        reads |= quantity_reads_chain_target_object(quantity);
-    });
-    reads
-        || node.condition.as_ref().is_some_and(|condition| {
-            condition.any_quantity_expr(&quantity_reads_chain_target_object)
-        })
-}
-
-/// Whether `quantity` reads an object through a scope that the chain's targets,
-/// or the object an earlier instruction handed the chain, can supply
-/// (`object_scope_reads_chain_target`), or through a target slot of its own.
-fn quantity_reads_chain_target_object(quantity: &QuantityExpr) -> bool {
-    quantity.any_ref(&mut |qty| {
-        crate::types::ability::quantity_ref_target_slot_spec(qty).is_some()
-            || match crate::types::ability::quantity_ref_object_scope_read(qty) {
-                crate::types::ability::ObjectScopeRead::ObjectInformation(scope)
-                | crate::types::ability::ObjectScopeRead::CounterCount(scope) => {
-                    object_scope_reads_chain_target(scope)
-                }
-                crate::types::ability::ObjectScopeRead::Unscoped => false,
-            }
-    })
-}
-
-/// CR 115.1 + CR 608.2c: the object scopes that resolve to the ability's
-/// first object target, its recipient, its chain root's target or the object
-/// an earlier instruction referred to. The source, event, batch, exile-pile and
-/// fixed-object scopes name something else.
-fn object_scope_reads_chain_target(scope: ObjectScope) -> bool {
-    match scope {
-        ObjectScope::Target
-        | ObjectScope::Recipient
-        | ObjectScope::Anaphoric
-        | ObjectScope::Demonstrative
-        | ObjectScope::ChainRootTarget => true,
-        ObjectScope::Source
-        | ObjectScope::EventSource
-        | ObjectScope::EventTarget
-        | ObjectScope::CostPaidObject
-        | ObjectScope::AmassedArmy
-        | ObjectScope::OtherRevealedCard
-        | ObjectScope::OwnedLinkedExileCard
-        | ObjectScope::BatchSource
-        | ObjectScope::RingBearer
-        | ObjectScope::GrantingObject
-        | ObjectScope::SpecificObject { .. } => false,
+    for node in def
+        .sub_ability
+        .iter_mut()
+        .chain(def.else_ability.iter_mut())
+    {
+        convert_mode_attachment_host_references(node);
     }
 }
 
-fn is_host_anaphor(filter: &TargetFilter) -> bool {
+/// Whether an instruction of the ability is a CR 614.15 self-replacement of another one.
+fn replaces_an_instruction(def: &AbilityDefinition) -> bool {
     matches!(
-        filter,
-        TargetFilter::ParentTarget
-            | TargetFilter::ParentTargetController
-            | TargetFilter::ParentTargetOwner
-    )
+        def.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ) || def
+        .sub_ability
+        .iter()
+        .chain(def.else_ability.iter())
+        .any(|node| replaces_an_instruction(node))
+}
+
+fn bind_attachment_hosts_on_resolution(def: &mut AbilityDefinition) {
+    let slot = def.effect.target_filter();
+    if def.target_choice_timing == TargetChoiceTiming::Stack {
+        if slot.is_some_and(TargetFilter::contains_source_attachment_host) {
+            if def.effect.attachment_host_slot()
+                == crate::types::ability::AttachmentHostSlot::Operand
+            {
+                def.target_choice_timing = TargetChoiceTiming::Resolution;
+            }
+        } else if slot.is_some_and(|slot| !slot.is_context_ref()) {
+            // The instructions after a declared target inherit it, which leaves
+            // no room for the host.
+            return;
+        }
+    }
+    for node in def
+        .sub_ability
+        .iter_mut()
+        .chain(def.else_ability.iter_mut())
+    {
+        bind_attachment_hosts_on_resolution(node);
+    }
 }
 
 /// CR 115.10a + CR 608.2d: the timing of one node of the clause's own sub chain
@@ -8241,6 +8175,32 @@ fn parse_per_player_target_fanout_clause(
     is_per_player_target_fanout_clause(&clause, population).then_some((clause, scoped_ctx))
 }
 
+/// CR 115.1a + CR 108.3: the seat of a target in "that player's graveyard" is read off the
+/// filter's controller, as for a permanent that player controls; a card there has only an owner.
+fn pair_graveyard_cards_with_their_owner(filter: &mut TargetFilter) {
+    match filter {
+        TargetFilter::Typed(typed) => {
+            let in_their_graveyard = [
+                FilterProp::Owned {
+                    controller: ControllerRef::TargetPlayer,
+                },
+                FilterProp::InZone {
+                    zone: Zone::Graveyard,
+                },
+            ]
+            .iter()
+            .all(|prop| typed.properties.contains(prop));
+            if typed.controller.is_none() && in_their_graveyard {
+                typed.controller = Some(ControllerRef::TargetPlayer);
+            }
+        }
+        TargetFilter::Or { filters } => filters
+            .iter_mut()
+            .for_each(pair_graveyard_cards_with_their_owner),
+        _ => {}
+    }
+}
+
 fn parse_per_player_target_fanout_body(
     text: &str,
     population: &PlayerFilter,
@@ -8253,7 +8213,19 @@ fn parse_per_player_target_fanout_body(
             return parsed_clause(Effect::TargetOnly { target });
         }
     }
-    super::parse_effect_clause_with_damage_context(text, ctx, damage_context)
+    // CR 400.3 + CR 608.2c: "that player's graveyard" is the graveyard of the player that the
+    // object is paired with, as "that player controls" names that player.
+    let declared = ctx
+        .declared_player_scope
+        .replace(ControllerRef::TargetPlayer);
+    let iteration = ctx.clause_player_iteration.take();
+    let mut clause = super::parse_effect_clause_with_damage_context(text, ctx, damage_context);
+    ctx.declared_player_scope = declared;
+    ctx.clause_player_iteration = iteration;
+    if let Some(filter) = clause.effect.target_filter_mut() {
+        pair_graveyard_cards_with_their_owner(filter);
+    }
+    clause
 }
 
 /// CR 115.1a + CR 108.3: a printed choice in the paired player's graveyard
@@ -14243,11 +14215,14 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
         // CDA quantity parser (`the number of … you control`, `your life total`,
         // …). Without this fallback the phrase degrades to a raw `Variable`, which
         // resolves to 0 at runtime — the damage silently no-ops.
-        let qty = crate::parser::oracle_quantity::parse_event_context_quantity(qty_text)
-            .or_else(|| {
-                crate::parser::oracle_quantity::parse_cda_quantity_with_context(qty_text, ctx)
-            })
-            .or_else(|| parse_contextual_bare_card_aggregate(qty_text, ctx));
+        let qty =
+            nom_quantity::bind_excess_damage(&qty_text.to_lowercase(), &ctx.player_antecedents())
+                .map(|qty| QuantityExpr::Ref { qty })
+                .or_else(|| crate::parser::oracle_quantity::parse_event_context_quantity(qty_text))
+                .or_else(|| {
+                    crate::parser::oracle_quantity::parse_cda_quantity_with_context(qty_text, ctx)
+                })
+                .or_else(|| parse_contextual_bare_card_aggregate(qty_text, ctx));
         let qty = match qty {
             Some(qty) => qty,
             // CR 120.1 + CR 202.3: The typed quantity parsers declined this
@@ -20818,18 +20793,26 @@ mod tests {
         .collect()
     }
 
-    /// Building block (CR 608.2c): a host follower names the parent's object only
-    /// through its object slots. Followers that act on "it" / "that permanent" /
-    /// "that land's controller" and nothing else are admitted; a follower whose
-    /// slots also name only the parent's object but which reads an object as the
-    /// source of its damage (CR 120.1) or as a number (CR 608.2h) is refused.
+    /// Building block (CR 608.2c): an instruction names the object an earlier one acted on
+    /// through its object slots ("it" / "that permanent" / "that land's controller"), or reads it
+    /// beyond them: as the source of its damage (CR 120.1) or in a number (CR 608.2h). The
+    /// runtime drops both kinds when an "enchanted creature" isn't there.
     /// Every text is a printed card's Oracle text.
     #[test]
-    fn parent_anaphor_follower_refuses_damage_source_and_object_quantity_reads() {
-        use super::{is_host_anaphor, is_parent_anaphor_follower};
+    fn a_follower_reads_the_earlier_object_as_damage_source_or_number() {
         use crate::parser::oracle_effect::parse_effect_chain;
-        use crate::types::ability::effect_parent_ref_slots;
-        let admitted = [
+        use crate::types::ability::{
+            effect_parent_ref_slots, effect_reads_chain_target_beyond_slots,
+        };
+        let is_host_anaphor = |filter: &TargetFilter| {
+            matches!(
+                filter,
+                TargetFilter::ParentTarget
+                    | TargetFilter::ParentTargetController
+                    | TargetFilter::ParentTargetOwner
+            )
+        };
+        let through_slots = [
             // Wellspring
             "Untap enchanted land. You gain control of that land until end of turn.",
             // Frenzied Fugue
@@ -20839,21 +20822,22 @@ mod tests {
             // Stunning Strike
             "Tap enchanted creature and remove it from combat.",
         ];
-        for text in admitted {
+        for text in through_slots {
             let def = parse_effect_chain(text, AbilityKind::Spell);
             let followers = followers(&def);
             assert!(!followers.is_empty(), "reach: {text} has followers");
             for follower in followers {
                 assert!(
-                    is_parent_anaphor_follower(follower),
-                    "{text}: {:?} should be a host follower",
+                    follower.effect.target_filter().is_some_and(is_host_anaphor)
+                        && !effect_reads_chain_target_beyond_slots(&follower.effect),
+                    "{text}: {:?} names the object in its slot alone",
                     follower.effect
                 );
             }
         }
-        // (text, axis guard): each guard pins the read the refusal rests on.
+        // (text, axis guard): each guard pins the read.
         // Named so the array's element type stays readable (clippy::type_complexity).
-        type RefusalGuard = Box<dyn Fn(&Effect) -> bool>;
+        type ReadGuard = Box<dyn Fn(&Effect) -> bool>;
         let damage_source = |effect: &Effect| {
             matches!(
                 effect,
@@ -20872,7 +20856,7 @@ mod tests {
                 found
             }
         };
-        let refused: [(&str, &str, RefusalGuard); 5] = [
+        let beyond_slots: [(&str, &str, ReadGuard); 6] = [
             (
                 "Asmoranomardicadaistinaculdacar",
                 "Target creature deals 6 damage to itself.",
@@ -20906,18 +20890,22 @@ mod tests {
                     damage_source(effect) && reads_scope(ObjectScope::Anaphoric)(effect)
                 }),
             ),
+            (
+                "Observed Stasis",
+                "Remove enchanted creature from combat. Then draw a card for each tapped creature its controller controls.",
+                Box::new(|effect| matches!(effect, Effect::Draw { .. })),
+            ),
         ];
-        for (card, text, guard) in refused {
+        for (card, text, guard) in beyond_slots {
             let def = parse_effect_chain(text, AbilityKind::Spell);
             let follower = *followers(&def)
                 .last()
                 .unwrap_or_else(|| panic!("reach: {card} has a follower"));
             assert!(
-                follower.effect.target_filter().is_some_and(is_host_anaphor)
-                    && effect_parent_ref_slots(&follower.effect)
-                        .into_iter()
-                        .all(is_host_anaphor),
-                "reach: {card}'s follower names only the parent's object in its slots: {:?}",
+                effect_parent_ref_slots(&follower.effect)
+                    .into_iter()
+                    .all(TargetFilter::is_context_ref),
+                "reach: {card}'s follower names no object of its own in its slots: {:?}",
                 follower.effect
             );
             assert!(
@@ -20926,8 +20914,8 @@ mod tests {
                 follower.effect
             );
             assert!(
-                !is_parent_anaphor_follower(follower),
-                "{card}: a follower that reads an object beyond its slots is not a host follower"
+                effect_reads_chain_target_beyond_slots(&follower.effect),
+                "{card}: the read beyond the slots is seen"
             );
         }
     }
@@ -21431,10 +21419,17 @@ mod where_x_tests {
     fn where_x_damage_dealt_explicit_grammar_requires_printed_subject() {
         use crate::parser::oracle_nom::quantity::parse_quantity_ref_complete;
 
-        for subject in ["they", "it", "this creature"] {
+        for (subject, is_the_dealer) in [
+            ("they", false),
+            ("you", false),
+            // The one source of the damage that triggered (Desmond Miles).
+            ("it", true),
+            ("this creature", true),
+        ] {
             let expression = format!("the amount of damage {subject} dealt to that player");
-            assert!(
-                parse_quantity_ref_complete(&expression).is_err(),
+            assert_eq!(
+                parse_quantity_ref_complete(&expression).is_ok(),
+                is_the_dealer,
                 "{expression}"
             );
         }

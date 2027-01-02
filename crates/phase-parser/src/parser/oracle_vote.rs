@@ -816,6 +816,7 @@ fn reads_suffix_result(producer: &Effect, reader: &Effect) -> bool {
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::StartingDeckSize { .. }
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCountDistinct { .. }

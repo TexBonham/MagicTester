@@ -887,6 +887,7 @@
     "minMax": "min {{min}} / max {{max}}",
     "maxOnly": "max {{max}}",
     "amountOutOfRange": "Entrez un nombre entier entre {{min}} et {{max}}",
+    "amountRefused": "{{amount}} ne peut pas être choisi ici",
     "decreaseAmount": "Diminuer la quantité",
     "increaseAmount": "Augmenter la quantité",
     "confirmAmount": "Confirmer",

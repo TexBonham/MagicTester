@@ -3044,6 +3044,11 @@ pub struct ZoneChangeRecord {
     /// `trigger_source_context.face_down`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub departed_face_down: Option<FaceState>,
+    /// CR 701.17a + CR 400.7: the keyword action that moved the object, for the actions that a
+    /// later "that was milled this turn" asks for. Stamped when a mill settles; every other move
+    /// leaves `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_by: Option<crate::types::ability::ThisWayCause>,
     /// CR 800.4a + CR 603.6c: whether the object moved to `to_zone` or left the
     /// game with its owner. `Moved` unless the player-leaves-game procedure
     /// stamps it. Omitted on the wire when `Moved`.
@@ -3170,6 +3175,8 @@ struct ZoneChangeRecordWire {
     #[serde(default)]
     departed_face_down: Option<FaceState>,
     #[serde(default)]
+    moved_by: Option<crate::types::ability::ThisWayCause>,
+    #[serde(default)]
     departure: ZoneDeparture,
 }
 
@@ -3215,6 +3222,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             is_suspected,
             was_prepared,
             departed_face_down,
+            moved_by,
             departure,
         } = wire;
         Self {
@@ -3257,6 +3265,7 @@ impl From<ZoneChangeRecordWire> for ZoneChangeRecord {
             is_suspected,
             was_prepared,
             departed_face_down,
+            moved_by,
             departure,
         }
     }
@@ -4168,6 +4177,7 @@ impl ZoneChangeRecord {
             is_suspected: false,
             was_prepared: false,
             departed_face_down: None,
+            moved_by: None,
             departure: ZoneDeparture::Moved,
         }
     }
@@ -58085,6 +58095,7 @@ impl GameState {
         {
             let ZoneChangeRecord {
                 departed_face_down: _,
+                moved_by: _,
                 object_id,
                 name: _,
                 core_types: _,
@@ -68906,6 +68917,7 @@ mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 recorded_turn_number: 19,
                 turn_zone_change_index: 3,
                 ..ZoneChangeRecord::test_minimal(
@@ -68964,6 +68976,7 @@ mod tests {
 
         let stamped = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             co_entered: vec![ObjectId(7)],
             ..lone
         };
@@ -68981,6 +68994,7 @@ mod tests {
     ) -> ZoneChangeRecord {
         ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             recorded_turn_number: turn,
             turn_zone_change_index: index,
             ..ZoneChangeRecord::test_minimal(object_id, Some(Zone::Battlefield), Zone::Graveyard)
@@ -70192,6 +70206,7 @@ mod tests {
     fn persisted_entry_record(object_id: ObjectId, index: usize, turn: u32) -> ZoneChangeRecord {
         ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             recorded_turn_number: turn,
             turn_zone_change_index: index,
             ..ZoneChangeRecord::test_minimal(object_id, None, Zone::Battlefield)
@@ -92485,6 +92500,7 @@ mod shared_zone_storage_tests {
     fn library_stamp_names_the_storage_seat() {
         let record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             owner: P1,
             arrival: crate::types::game_state::ArrivalIdentity {
                 owner: P1,

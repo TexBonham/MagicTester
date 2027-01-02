@@ -119,10 +119,10 @@ use crate::types::ability::{
     PlayerRelation, PlayerScope, ProhibitedActivity, PropertyAggregate, PtStat, PtValueScope,
     QuantityExpr, QuantityRef, RenownSubject, RestrictionExpiry, RestrictionPlayerScope,
     SacrificeAggregateStat, SacrificeCost, SacrificeRequirement, SharedQuality, SourceExclusion,
-    SpentColor, StaticCondition, TapCreaturesRequirement, TapStateChange, TappedManaFilter,
-    TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint, TriggerDefinition,
-    TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier, ZoneChangeClause,
-    ZoneChoiceCandidateSource, ZoneRef,
+    SpentColor, StaticCondition, SubAbilityLink, TapCreaturesRequirement, TapStateChange,
+    TappedManaFilter, TargetChoiceTiming, TargetFilter, TriggerCondition, TriggerConstraint,
+    TriggerDefinition, TriggerLimitSpend, TypeFilter, TypedFilter, UnlessPayModifier,
+    ZoneChangeClause, ZoneChoiceCandidateSource, ZoneRef,
 };
 use crate::types::card_type::{is_land_subtype, noncreature_subtype_set, CoreType, SubtypeSet};
 use crate::types::counter::CounterType;
@@ -2618,6 +2618,8 @@ pub(crate) fn parse_trigger_line_with_index_ir(
         life_gain_player: (partial_def.mode == TriggerMode::LifeGained
             && partial_def.valid_target == Some(TargetFilter::Controller))
         .then_some(PlayerScope::Controller),
+        excess_damage: excess_damage_of_condition(&partial_def, if_condition.as_ref())
+            .map(Box::new),
         departure_subject_noun: if !partial_def.batched
             && matches!(partial_def.valid_card, Some(TargetFilter::Typed(_)))
             && (condition == TriggerMode::LeavesBattlefield
@@ -3987,9 +3989,26 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // spell-cast scope remap and the attack "that player" rebind above), so the
     // bound quantity is the finished condition's own quantity, never a
     // pre-remap copy of it.
-    if let Some(gate_qty) = def.condition.as_ref().and_then(positive_count_gate_qty) {
+    // Where the event itself has no amount (a step begins, a spell is cast), "that many" can
+    // also be the number that a comparison measured, in the condition or in the event's own
+    // description.
+    let gate_qty = def
+        .condition
+        .as_ref()
+        .and_then(positive_count_gate_qty)
+        .or_else(|| {
+            event_has_no_amount(&def.mode)
+                .then(|| compared_count(&def))
+                .flatten()
+        });
+    if let Some(gate_qty) = gate_qty {
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
+        }
+    }
+    if event_has_no_amount(&def.mode) {
+        if let Some(execute) = def.execute.as_deref_mut() {
+            bind_amount_to_the_sentence_gate(execute);
         }
     }
 
@@ -5018,6 +5037,111 @@ fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> 
         // different question (whether the quantity resolves at all).
         TriggerCondition::EventTime { .. } => None,
         _ => None,
+    }
+}
+
+/// CR 603.2 + CR 608.2c: events that carry no number of their own, so that "that many" / "that
+/// much" in the body names one that the ability measured. Damage, life gain, draws and the like
+/// carry one ("whenever an opponent who controls an artifact gains life, you gain that much life").
+fn event_has_no_amount(mode: &TriggerMode) -> bool {
+    matches!(mode, TriggerMode::Phase | TriggerMode::SpellCast)
+}
+
+/// CR 603.4 + CR 608.2h: the number that a comparison with a fixed positive number measured
+/// ("if you control five or more Deserts, create that many ..."), or that the event's description
+/// names ("whenever you cast a spell with mana value equal to the number of doom counters on ~,
+/// ~ deals that much damage"). The latter is the spell's mana value: the counters are counted as
+/// the ability triggers and may be others when it resolves (ruling on Imminent Doom).
+fn compared_count(def: &TriggerDefinition) -> Option<QuantityRef> {
+    fn of_condition(condition: &TriggerCondition) -> Option<QuantityRef> {
+        match condition {
+            TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref { qty },
+                comparator,
+                rhs,
+            } if is_positive_fixed_threshold(*comparator, rhs, false) => Some(qty.clone()),
+            TriggerCondition::And { conditions } => {
+                let mut counts = conditions.iter().filter_map(of_condition);
+                let first = counts.next()?;
+                counts.all(|count| count == first).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    let names_the_mana_value = || {
+        let Some(TargetFilter::Typed(spell)) = &def.valid_card else {
+            return None;
+        };
+        spell
+            .properties
+            .iter()
+            .any(|property| {
+                matches!(
+                    property,
+                    FilterProp::Cmc {
+                        comparator: Comparator::EQ,
+                        value: QuantityExpr::Ref { .. },
+                    }
+                )
+            })
+            .then_some(QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            })
+    };
+    def.condition
+        .as_ref()
+        .and_then(of_condition)
+        .or_else(names_the_mana_value)
+}
+
+/// CR 608.2c + CR 608.2h: "if eight or more mana was spent to cast that spell, sacrifice ~ and it
+/// deals that much damage" (Tellah, Great Sage): in a sentence with a condition of its own, "that
+/// much" is what the condition measured. An instruction of the sentence that has a number of its
+/// own ("discard two cards, then draw that many") is the nearer antecedent and ends the reach.
+fn bind_amount_to_the_sentence_gate(def: &mut AbilityDefinition) {
+    if let Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref { qty },
+        comparator,
+        rhs,
+    }) = &def.condition
+    {
+        if is_positive_fixed_threshold(*comparator, rhs, false)
+            && *qty != QuantityRef::EventContextAmount
+        {
+            let measured = qty.clone();
+            let mut node = Some(&mut *def);
+            while let Some(current) = node {
+                if let Some(count) = current.effect.count_expr_mut() {
+                    count.rebind_event_context_amount(&measured);
+                }
+                if effect_names_a_number(&current.effect) {
+                    break;
+                }
+                node = current
+                    .sub_ability
+                    .as_deref_mut()
+                    .filter(|next| next.sub_link == SubAbilityLink::ContinuationStep);
+            }
+        }
+    }
+    for node in def
+        .sub_ability
+        .iter_mut()
+        .chain(def.else_ability.iter_mut())
+    {
+        bind_amount_to_the_sentence_gate(node);
+    }
+}
+
+/// Whether the instruction has a number that a later "that many" can name. "Sacrifice ~" is one
+/// object named by its name, not a number.
+fn effect_names_a_number(effect: &Effect) -> bool {
+    match effect {
+        Effect::Sacrifice {
+            target: TargetFilter::SelfRef,
+            ..
+        } => false,
+        effect => effect.count_expr().is_some(),
     }
 }
 
@@ -16917,9 +17041,42 @@ fn parse_passive_dealt_damage(input: &str) -> OracleResult<'_, ()> {
     let (input, _) = tag("dealt ").parse(input)?;
     // Axis 2 — CR 120.2a/120.2b damage class, plus the CR 120.10 excess
     // qualifier. Absent on the bare form, which is the corpus majority.
-    let (input, _) = opt(alt((tag("combat "), tag("noncombat "), tag("excess ")))).parse(input)?;
+    let (input, _) = opt(tag("excess ")).parse(input)?;
+    let (input, _) = opt(alt((tag("combat "), tag("noncombat ")))).parse(input)?;
     let (input, _) = tag("damage").parse(input)?;
     Ok((input, ()))
+}
+
+/// CR 120.10 + CR 608.2c: the excess damage that a trigger's condition names: that of the event
+/// ("whenever a creature is dealt excess damage"), or the one that the intervening "if" measured
+/// ("if that creature was dealt excess damage this turn").
+fn excess_damage_of_condition(
+    trigger: &TriggerDefinition,
+    intervening_if: Option<&TriggerCondition>,
+) -> Option<QuantityRef> {
+    if matches!(
+        trigger.mode,
+        TriggerMode::ExcessDamage | TriggerMode::ExcessDamageAll
+    ) {
+        return Some(QuantityRef::TriggeringDamage {
+            channel: DamageChannel::Excess,
+        });
+    }
+    match intervening_if? {
+        TriggerCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        qty @ QuantityRef::DamageDealtThisTurn {
+                            channel: DamageChannel::Excess,
+                            ..
+                        },
+                },
+            comparator,
+            rhs,
+        } if is_positive_fixed_threshold(*comparator, rhs, true) => Some(qty.clone()),
+        _ => None,
+    }
 }
 
 /// CR 120.1: the ACTIVE-voice damage verb, both grammatical numbers.

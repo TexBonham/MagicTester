@@ -5516,6 +5516,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -6059,6 +6060,7 @@ fn quantity_ref_reads_player_state(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -14317,6 +14319,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
@@ -39518,6 +39521,7 @@ mod tests {
         state.objects.get_mut(&b).unwrap().static_definitions =
             vec![StaticDefinition::new(StaticMode::CantBeTargeted {
                 who: crate::types::statics::ProhibitionScope::AllPlayers,
+                by: Default::default(),
             })]
             .into();
         // Phased-out permanent carrying a Shroud static — CR 702.26b excludes it from

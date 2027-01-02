@@ -4176,6 +4176,7 @@ impl GameObject {
             // reads the exit-time value through the LKI record.
             was_prepared: self.prepared.is_some(),
             departed_face_down: Some(FaceState::from_face_down(self.face_down)),
+            moved_by: None,
             // CR 800.4a: stamped by the player-leaves-game procedure, which owns
             // that fact; every other move is an ordinary move.
             departure: crate::types::game_state::ZoneDeparture::Moved,

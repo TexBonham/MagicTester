@@ -16566,6 +16566,23 @@ pub(super) fn activation_x_floor(
     floor
 }
 
+/// CR 107.3a + CR 202.3: whether `cost` is paid with a card or permanent whose mana
+/// value is X, so that a greater X can be payable where a smaller one isn't.
+pub(super) fn cost_reads_x_as_mana_value(cost: &AbilityCost) -> bool {
+    use super::cost_payability::target_filter_has_x_mana_value_constraint as names_x;
+    let mut found = false;
+    for_each_joint_cost_leg(cost, &mut |leg| {
+        found |= match leg {
+            AbilityCost::Sacrifice(sacrifice) => names_x(&sacrifice.target),
+            AbilityCost::Discard { filter, .. } | AbilityCost::Exile { filter, .. } => {
+                filter.as_ref().is_some_and(names_x)
+            }
+            _ => false,
+        };
+    });
+    found
+}
+
 /// CR 107.3a + CR 202.3: the filter of a graveyard-exile leg that reads X as the
 /// exiled card's mana value.
 fn graveyard_exile_mana_value_x(leg: &AbilityCost) -> Option<&TargetFilter> {

@@ -62561,6 +62561,7 @@ fn push_cards_to_graveyard_this_turn(state: &mut GameState, owner: PlayerId, cou
             .zone_changes_this_turn
             .push_back(crate::types::game_state::ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: format!("Milled Card {i}"),
                 core_types: vec![CoreType::Creature],
                 mana_value: 1,

@@ -3696,7 +3696,9 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         // (`state.current_trigger_event` — the scry's own `PlayerPerformedAction`
         // carrying its effective look count) → event axis true, mirroring
         // `QuantityRef::EventContextAmount` below.
-        QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount => Axes {
+        QuantityRef::TriggeringScryLookCount
+        | QuantityRef::TriggeringScryBottomCount
+        | QuantityRef::TriggeringDamage { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
             projected: false,
@@ -10038,7 +10040,9 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantBeAttacked
         | StaticMode::MaxAttackersEachCombat { .. }
         | StaticMode::MaxBlockersEachCombat { .. }
+        // `by` reads the targeting (countering) source alone, no other object.
         | StaticMode::CantBeTargeted { .. }
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCast { .. }
         | StaticMode::CantSearchLibrary { .. }
         | StaticMode::RestrictLibrarySearchToTop { .. }

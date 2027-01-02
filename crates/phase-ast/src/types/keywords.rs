@@ -3955,7 +3955,7 @@ fn parse_hexproof_filter(s: &str) -> HexproofFilter {
 /// (`keyword_is_inert_protection_grant`) read this one predicate so neither
 /// drifts from the matcher's two acceptance paths.
 pub fn protection_card_type_is_satisfiable(quality: &str) -> bool {
-    const CORE_TYPE_WORDS: [&str; 14] = [
+    const CORE_TYPE_WORDS: [&str; 17] = [
         "artifact",
         "artifacts",
         "creature",
@@ -3970,6 +3970,9 @@ pub fn protection_card_type_is_satisfiable(quality: &str) -> bool {
         "planeswalkers",
         "land",
         "lands",
+        "battle",
+        "battles",
+        "kindred",
     ];
     if CORE_TYPE_WORDS
         .iter()

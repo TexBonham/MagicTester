@@ -985,6 +985,7 @@ fn landfall_fires_once_per_land_etb() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Mountain".to_string(),
             core_types: vec![CoreType::Land],
             subtypes: vec!["Mountain".to_string()],
@@ -1074,6 +1075,7 @@ fn panharmonicon_still_doubles_after_dedup() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Entering Creature".to_string(),
             core_types: vec![CoreType::Creature],
             ..ZoneChangeRecord::test_minimal(new_etb, Some(Zone::Hand), Zone::Battlefield)
@@ -1164,6 +1166,7 @@ fn gandalf_doubles_legendary_etb_triggers() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Norin the Wary".to_string(),
             core_types: vec![CoreType::Creature],
             supertypes: vec![Supertype::Legendary],
@@ -1218,6 +1221,7 @@ fn gandalf_doubles_artifact_etb_triggers() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Genesis Chamber".to_string(),
             core_types: vec![CoreType::Artifact],
             ..ZoneChangeRecord::test_minimal(genesis, Some(Zone::Hand), Zone::Battlefield)
@@ -1271,6 +1275,7 @@ fn gandalf_does_not_double_ordinary_creature_etb_triggers() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Gala Greeters".to_string(),
             core_types: vec![CoreType::Creature],
             ..ZoneChangeRecord::test_minimal(greeter, Some(Zone::Hand), Zone::Battlefield)
@@ -1369,6 +1374,7 @@ fn isshin_does_not_double_etb_triggers() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Entering Creature".to_string(),
             core_types: vec![CoreType::Creature],
             ..ZoneChangeRecord::test_minimal(new_etb, Some(Zone::Hand), Zone::Battlefield)
@@ -2030,6 +2036,7 @@ fn drivnod_doubles_dies_triggers() {
         to: Zone::Graveyard,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             name: "Dying Creature".to_string(),
             core_types: vec![CoreType::Creature],
             ..ZoneChangeRecord::test_minimal(dying, Some(Zone::Battlefield), Zone::Graveyard)
@@ -4183,6 +4190,7 @@ fn occurrence_exact_witness_consumes_the_occurrence_its_witness_names() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             turn_zone_change_index: 0,
             ..ZoneChangeRecord::test_minimal(ObjectId(7), Some(Zone::Library), Zone::Battlefield)
         }),
@@ -4193,6 +4201,7 @@ fn occurrence_exact_witness_consumes_the_occurrence_its_witness_names() {
         to: Zone::Battlefield,
         record: Box::new(ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             turn_zone_change_index: 1,
             ..ZoneChangeRecord::test_minimal(ObjectId(7), Some(Zone::Library), Zone::Battlefield)
         }),

@@ -288,6 +288,7 @@ pub(crate) fn complete_mill_delivery(
         }
         moved.push(object_id);
         if is_mill {
+            crate::game::zones::stamp_milled(state, object_id);
             events.push(GameEvent::Milled {
                 player_id,
                 object_id,

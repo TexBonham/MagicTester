@@ -5115,6 +5115,21 @@ fn parse_subject_application_for(
         }
     }
 
+    // CR 608.2k: "Whenever equipped creature attacks, …. The creature gets +2/+2" (Slab Hammer):
+    // of the attached host, the definite article says what "that creature" says.
+    let of_attached_host = matches!(
+        &ctx.subject,
+        Some(subject)
+            if *subject == TargetFilter::AttachedTo || subject.contains_source_attachment_host()
+    );
+    if of_attached_host
+        && all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+            .parse(lower.as_str())
+            .is_ok()
+    {
+        return parse_subject_application_for("that creature", ctx, consumer);
+    }
+
     // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
     // previously mentioned object in the same effect sequence. Strip "that " and parse
     // the remainder as a type phrase. Covers all "that [type]" patterns generically.
@@ -9083,10 +9098,10 @@ fn build_restriction_clause(
     // target of spells or abilities your opponents control this turn"). See
     // `cant_be_targeted_effect_grant` for why the opponent-scoped form is not
     // Hexproof.
-    if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(&lower) {
+    if let Some(mode) = crate::parser::oracle_keyword::classify_cant_be_targeted(&lower) {
         let static_def = StaticDefinition::continuous()
             .affected(static_affected_for_application(&application))
-            .modifications(vec![cant_be_targeted_effect_grant(scope)])
+            .modifications(vec![cant_be_targeted_effect_grant(mode)])
             .description(predicate.to_string());
         return Some(ParsedEffectClause {
             history: Vec::new(),
@@ -9574,22 +9589,17 @@ fn strip_leading_conjunction(segment: &str) -> &str {
 /// their own creature. The scoped `CantBeTargeted` is grafted onto the
 /// recipient anchored to the granting controller (`layers.rs`
 /// `static_mode_needs_source_controller_anchor`).
-pub(crate) fn cant_be_targeted_effect_grant(
-    scope: crate::parser::oracle_keyword::CantBeTargetedScope,
-) -> ContinuousModification {
-    match scope {
-        crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-            ContinuousModification::AddKeyword {
-                keyword: crate::types::keywords::Keyword::Shroud,
-            }
-        }
-        crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-            ContinuousModification::AddStaticMode {
-                mode: StaticMode::CantBeTargeted {
-                    who: crate::types::statics::ProhibitionScope::Opponents,
-                },
-            }
-        }
+///
+/// `mode` is what `classify_cant_be_targeted` read.
+pub(crate) fn cant_be_targeted_effect_grant(mode: StaticMode) -> ContinuousModification {
+    match mode {
+        StaticMode::CantBeTargeted {
+            who: crate::types::statics::ProhibitionScope::AllPlayers,
+            by,
+        } if by.is_everything() => ContinuousModification::AddKeyword {
+            keyword: crate::types::keywords::Keyword::Shroud,
+        },
+        mode => ContinuousModification::AddStaticMode { mode },
     }
 }
 
@@ -9667,6 +9677,7 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             // read live off the transient effect by the counter resolvers, so
             // the TCE must carry the mode as a modification.
             | StaticMode::CantBeCountered
+            | StaticMode::CantBeCounteredBy { .. }
     )
 }
 
@@ -9731,7 +9742,21 @@ fn parse_restriction_list_atom(input: &str) -> OracleResult<'_, Vec<StaticMode>>
         // CR 101.2: "be countered" overrides counterspell effects; the
         // subject path owns the "spells you control" / "green spells you
         // control" grammar.
-        value(vec![StaticMode::CantBeCountered], tag("be countered")),
+        map(
+            preceded(
+                tag("be countered"),
+                opt(preceded(
+                    tag(" by "),
+                    crate::parser::oracle_keyword::parse_prohibited_spells_or_abilities,
+                )),
+            ),
+            |by| {
+                vec![match by {
+                    Some((_, by)) => StaticMode::CantBeCounteredBy { by },
+                    None => StaticMode::CantBeCountered,
+                }]
+            },
+        ),
         // CR 701.27: transform prohibition (e.g., Immerwolf).
         value(
             vec![StaticMode::Other("CantTransform".to_string())],
@@ -9881,18 +9906,10 @@ fn parse_restriction_modes_with_ctx(lower: &str, ctx: &ParseContext) -> Option<V
         return Some(vec![cant_block_object_mode(object)]);
     }
     // CR 702.18a / CR 702.11b / CR 109.5: "can't be the target of spells or abilities [your opponents control]"
-    // is modeled as `CantBeTargeted { who }` (propagated onto the subject via `AddStaticMode`
+    // is modeled as `CantBeTargeted` (propagated onto the subject via `AddStaticMode`
     // and enforced in `can_target`).
-    if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(lower) {
-        let who = match scope {
-            crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-                crate::types::statics::ProhibitionScope::AllPlayers
-            }
-            crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                crate::types::statics::ProhibitionScope::Opponents
-            }
-        };
-        return Some(vec![StaticMode::CantBeTargeted { who }]);
+    if let Some(mode) = crate::parser::oracle_keyword::classify_cant_be_targeted(lower) {
+        return Some(vec![mode]);
     }
     // CR 119.7: "can't gain life" — a player can't make their life total increase.
     if all_consuming(alt((

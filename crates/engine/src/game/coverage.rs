@@ -132,6 +132,8 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // sacrifice-effect choice and the sacrifice-cost authority.
             | StaticMode::CantSacrifice { .. }
             | StaticMode::CantBeTargeted { .. }
+            // Enforced by effects/counter.rs, beside `CantBeCountered`.
+            | StaticMode::CantBeCounteredBy { .. }
             | StaticMode::CantBeCast { .. }
             // CR 601.3 + CR 109.5: CantCastFrom carries `who`; the prohibited-zone
             // list rides `affected`. Runtime enforcement is in
@@ -1379,10 +1381,11 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::ControlledContinuouslySinceTurnBegan => {
                 parts.push("controlled continuously since turn began".into())
             }
-            FilterProp::ZoneChangedThisTurn { from, to } => parts.push(format!(
-                "zone changed this turn from {} to {}",
+            FilterProp::ZoneChangedThisTurn { from, to, by } => parts.push(format!(
+                "zone changed this turn from {} to {}{}",
                 from.map_or("any".into(), |zone| format!("{zone:?}")),
-                to.map_or("any".into(), |zone| format!("{zone:?}"))
+                to.map_or("any".into(), |zone| format!("{zone:?}")),
+                by.map_or(String::new(), |cause| format!(" ({cause:?})"))
             )),
             FilterProp::AttackedThisTurn { defender } => match defender {
                 None => parts.push("attacked this turn".into()),
@@ -1838,6 +1841,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         // Bibliophile's activation discount).
         QuantityRef::StartingDeckSize { .. } => "starting deck size".into(),
         QuantityRef::TriggeringDiscoverValue => "the triggering discover's value".into(),
+        QuantityRef::TriggeringDamage {
+            channel: crate::types::ability::DamageChannel::Total,
+        } => "the triggering damage".into(),
+        QuantityRef::TriggeringDamage {
+            channel: crate::types::ability::DamageChannel::Excess,
+        } => "the excess of the triggering damage".into(),
         QuantityRef::TriggeringScryLookCount => {
             "the number of cards looked at while scrying this way".into()
         }
@@ -13029,6 +13038,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::PreventionDamageAmount { basis: _ }
         | QuantityRef::TriggeringScryBottomCount
@@ -13364,6 +13374,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         // CR 103.2a: latched at deck load; resolved by the quantity engine.
         QuantityRef::StartingDeckSize { .. } => ("StartingDeckSize", Handled),
         QuantityRef::TriggeringDiscoverValue => ("TriggeringDiscoverValue", Handled),
+        QuantityRef::TriggeringDamage { .. } => ("TriggeringDamage", Handled),
         QuantityRef::TriggeringScryLookCount => ("TriggeringScryLookCount", Handled),
         QuantityRef::TriggeringScryBottomCount => ("TriggeringScryBottomCount", Handled),
         QuantityRef::Speed { .. } => ("Speed", Handled),
@@ -15397,7 +15408,9 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                         && effective_lower.contains("life to activate")
                 }
             },
-            StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
+            StaticMode::CantBeCountered | StaticMode::CantBeCounteredBy { .. } => {
+                effective_lower.contains("can't be countered")
+            }
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"
             // (All in Good Time).

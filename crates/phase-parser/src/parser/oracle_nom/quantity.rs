@@ -9,7 +9,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while1};
 use nom::character::complete::{alphanumeric1, multispace1, satisfy};
 use nom::combinator::{
-    all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
+    all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, recognize, value, verify,
 };
 use nom::multi::{many0, many1, separated_list1};
 use nom::sequence::{delimited, pair, preceded, terminated};
@@ -2737,7 +2737,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // generic type-filter arm so the typed player-counter ref wins over a
         // "[typeword] you control" misread (no `TypeFilter` for counter kinds).
         parse_player_counter_ref_tail,
-        alt((parse_lost_game_player_count, parse_live_player_count)),
+        alt((
+            parse_lost_game_player_count,
+            parse_live_player_count,
+            parse_attacked_player_count,
+        )),
         // Past-tense event-subject counters must precede the present-tense
         // parser: its open generic counter-type arm would otherwise consume
         // the leading `counters` token. Keep the pair nested to remain within
@@ -3308,7 +3312,7 @@ fn bind_where_x_player_population(
     alt((
         |input| parse_object_property_aggregate(input, Some(antecedents)),
         preceded(
-            tag("the number of "),
+            alt((tag("the number of "), tag("the total number of "))),
             alt((
                 |input| parse_qualified_controlled_population(input, Some(antecedents)),
                 |input| {
@@ -5008,6 +5012,36 @@ fn parse_live_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
     .parse(input)
 }
 
+/// CR 508.6 + CR 506.4: "players being attacked" / "opponents being attacked" — each player a
+/// creature is attacking right now; a planeswalker or battle being attacked doesn't make its
+/// controller or protector one of them, and an attacker removed from combat no longer counts.
+pub(super) fn parse_players_being_attacked(input: &str) -> OracleResult<'_, PlayerFilter> {
+    terminated(
+        alt((
+            value(
+                PlayerFilter::BeingAttacked,
+                alt((tag("players"), tag("player"))),
+            ),
+            value(
+                PlayerFilter::AllOf {
+                    filters: vec![PlayerFilter::Opponent, PlayerFilter::BeingAttacked],
+                },
+                alt((tag("opponents"), tag("opponent"))),
+            ),
+        )),
+        tag(" being attacked"),
+    )
+    .parse(input)
+}
+
+/// "[for each] player being attacked" / "[the number of] opponents being attacked".
+fn parse_attacked_player_count(input: &str) -> OracleResult<'_, QuantityRef> {
+    map(parse_players_being_attacked, |filter| {
+        QuantityRef::PlayerCount { filter }
+    })
+    .parse(input)
+}
+
 /// CR 119.3: Which direction of this-turn life change a "for each" player
 /// predicate reads. A parse-local axis, not an engine type: the two values
 /// select between existing `PlayerFilter` / `QuantityRef` carriers below and
@@ -5782,7 +5816,28 @@ pub(crate) fn bind_where_x_player_quantity(
             None => Err(InvalidWhereXPlayerPopulation),
         });
     }
+    if let Some(excess) = bind_excess_damage(input, antecedents) {
+        return Some(Ok(excess));
+    }
     bind_where_x_player_population(input, antecedents)
+}
+
+/// CR 120.10 + CR 608.2c: "the excess" / "that excess damage" of a body whose condition names the
+/// excess damage. Without such a condition the phrase isn't read here; damage dealt "this way"
+/// has readers of its own.
+pub(crate) fn bind_excess_damage(
+    input: &str,
+    antecedents: &PlayerAntecedents,
+) -> Option<QuantityRef> {
+    let excess = antecedents.excess_damage.as_deref()?;
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("the "), tag("that "))),
+        tag("excess"),
+        opt(tag(" damage")),
+    ))
+    .parse(input.trim().trim_end_matches('.'))
+    .ok()?;
+    Some(excess.clone())
 }
 
 /// Legacy quantity callers also accept forms with the duration already stripped.
@@ -6262,20 +6317,24 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // "damage dealt".
         //
         // CR 120.9 + CR 608.2c: the explicit "the amount of damage those
-        // creatures dealt to that player" (Quartzwood Crasher) names the
-        // triggering sources and recipient of a batched combat-damage trigger;
+        // creatures dealt to that player" (Quartzwood Crasher), "it dealt to that
+        // player" (Desmond Miles) names the
+        // triggering sources and recipient of a combat-damage trigger;
         // it reads the same per-occurrence amount. Only the printed wording is
         // admitted, so it requires "the amount of" and "to that player".
         value(
             QuantityRef::EventContextAmount,
             alt((
-                preceded(
-                    tag("the amount of "),
-                    preceded(
-                        tag("damage "),
-                        preceded(tag("those creatures dealt "), tag("to that player")),
-                    ),
-                ),
+                recognize((
+                    tag("the amount of damage "),
+                    alt((
+                        tag("those creatures"),
+                        tag("this creature"),
+                        tag("it"),
+                        tag("~"),
+                    )),
+                    tag(" dealt to that player"),
+                )),
                 preceded(
                     opt(alt((tag("the amount of "), tag("amount of "), tag("the ")))),
                     tag("damage dealt"),
@@ -7266,6 +7325,8 @@ fn parse_population_player_anaphor(input: &str) -> OracleResult<'_, ()> {
         alt((
             tag("that player"),
             tag("they"),
+            tag("those players"),
+            tag("those opponents"),
             preceded(alt((tag("its "), tag("their "))), tag("controller")),
         ))
     };
@@ -7336,6 +7397,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             alt((
                 parse_for_each_life_change_players,
                 parse_lost_game_player_count,
+                parse_attacked_player_count,
             )),
             parse_counter_added_this_turn_for_each,
             parse_color_of_object_for_each,
@@ -10846,6 +10908,33 @@ mod tests {
                 .unwrap_or_else(|_| panic!("lost-game for-each phrase should parse: {phrase}"));
             assert_eq!(rest, "", "lost-game for-each phrase should fully consume");
             assert_lost_game_player_count(qty);
+        }
+    }
+
+    #[test]
+    fn players_being_attacked_are_counted_in_both_phrasings() {
+        let opponents = PlayerFilter::AllOf {
+            filters: vec![PlayerFilter::Opponent, PlayerFilter::BeingAttacked],
+        };
+        for (each, number, filter) in [
+            (
+                "player being attacked",
+                "the number of players being attacked",
+                PlayerFilter::BeingAttacked,
+            ),
+            (
+                "opponent being attacked",
+                "the number of opponents being attacked",
+                opponents,
+            ),
+        ] {
+            let expected = QuantityRef::PlayerCount { filter };
+            assert_eq!(
+                parse_for_each_clause_ref(each),
+                Ok(("", expected.clone())),
+                "{each}"
+            );
+            assert_eq!(parse_quantity_ref(number), Ok(("", expected)), "{number}");
         }
     }
 

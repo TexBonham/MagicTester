@@ -243,7 +243,9 @@ pub fn object_sources_static_from_command_zone(obj: &GameObject) -> bool {
 pub fn is_self_referential_prohibition(def: &StaticDefinition) -> bool {
     matches!(
         def.mode,
-        StaticMode::CantBeCountered | StaticMode::CantBeCopied
+        StaticMode::CantBeCountered
+            | StaticMode::CantBeCounteredBy { .. }
+            | StaticMode::CantBeCopied
     ) && matches!(def.affected.as_ref(), None | Some(TargetFilter::SelfRef))
 }
 

@@ -4371,6 +4371,7 @@ impl AdvanceOperands for ZoneChangeRecord {
             is_suspected: _,
             was_prepared: _,
             departed_face_down: _,
+            moved_by: _,
             departure: _,
             instruction_lead: _,
             departure_copy: _,
@@ -8305,6 +8306,7 @@ fn recapture(record: &mut ZoneChangeRecord, card: &GameObject) {
     let fresh = card.snapshot_for_zone_change(record.object_id, record.from_zone, record.to_zone);
     let ZoneChangeRecord {
         departed_face_down,
+        moved_by,
         object_id: _,
         name: _,
         core_types: _,
@@ -8358,6 +8360,7 @@ fn recapture(record: &mut ZoneChangeRecord, card: &GameObject) {
     record.turn_zone_change_index = turn_zone_change_index;
     record.recorded_turn_number = recorded_turn_number;
     record.departed_face_down = departed_face_down;
+    record.moved_by = moved_by;
     record.departure = departure;
     record.instruction_lead = instruction_lead;
     record.departure_copy = departure_copy;
@@ -15637,6 +15640,7 @@ mod tests {
         };
         let mut record = ZoneChangeRecord {
             departed_face_down: None,
+            moved_by: None,
             block_pairs: vec![pair(low), pair(high)],
             ..ZoneChangeRecord::test_minimal(ObjectId(40), Some(Zone::Battlefield), Zone::Graveyard)
         };

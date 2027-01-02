@@ -204,3 +204,70 @@ fn skullspore_token_pt_is_creation_time_snapshot() {
     // Keep the victim binding meaningful (reach-guard, not vacuous).
     assert_eq!(runner.state().objects[&victim_a].zone, Zone::Graveyard);
 }
+
+/// Ruling: "Use the power of the nontoken creatures that died as they last existed on the
+/// battlefield." `victims` (printed power, +1/+1 counters, -1/-1 counters, wears Bonesplitter) die
+/// together; the Dinosaur that comes for them.
+fn dinosaur_for(victims: &[(i32, u32, u32, bool)]) -> Vec<(Option<i32>, Option<i32>)> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_creature_from_oracle(P0, "The Skullspore Nexus", 0, 0, NEXUS_ORACLE)
+        .as_artifact();
+    let mut equipped = Vec::new();
+    let mut dying = Vec::new();
+    for &(power, plus, minus, bonesplitter) in victims {
+        let mut victim = scenario.add_creature(P0, "Goblin Piker", power, 9);
+        let victim = victim
+            .with_plus_counters(plus)
+            .with_minus_counters(minus)
+            .id();
+        dying.push(victim);
+        if bonesplitter {
+            let sword = scenario
+                .add_artifact_from_oracle(P0, "Bonesplitter", "Equipped creature gets +2/+0.")
+                .with_subtypes(vec!["Equipment"])
+                .id();
+            equipped.push((sword, victim));
+        }
+    }
+    let wrath = scenario
+        .add_spell_to_hand_from_oracle(P0, "Wrath of God", false, "Destroy all creatures.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    for (sword, victim) in equipped {
+        let state = runner.state_mut();
+        state.objects.get_mut(&sword).unwrap().attached_to =
+            Some(engine::game::game_object::AttachTarget::Object(victim));
+        state
+            .objects
+            .get_mut(&victim)
+            .unwrap()
+            .attachments
+            .push(sword);
+        state.layers_dirty.mark_full();
+    }
+    runner.cast(wrath).resolve();
+    runner.advance_until_stack_empty();
+    for victim in dying {
+        assert_eq!(runner.state().objects[&victim].zone, Zone::Graveyard);
+    }
+    dinosaur_tokens(runner.state(), P0)
+}
+
+#[test]
+fn skullspore_token_reads_the_power_the_creatures_last_had() {
+    // A 2/9 with Bonesplitter was a 4/9.
+    assert_eq!(dinosaur_for(&[(2, 0, 0, true)]), [(Some(4), Some(4))]);
+    // A 2/9 with two +1/+1 counters and a 1/9.
+    assert_eq!(
+        dinosaur_for(&[(2, 2, 0, false), (1, 0, 0, false)]),
+        [(Some(5), Some(5))]
+    );
+    // A 3/9 with a -1/-1 counter counts 2, not the card's 3.
+    assert_eq!(
+        dinosaur_for(&[(3, 0, 1, false), (1, 0, 0, false)]),
+        [(Some(3), Some(3))]
+    );
+}

@@ -1454,9 +1454,8 @@ pub enum ChoiceType {
     },
     OddOrEven,
     BasicLandType,
-    /// CR 205.2a: A choice among card types. The full rule has more card types
-    /// than the engine's generic policy offers; empty `options` therefore means
-    /// `CoreType::CHOOSABLE_TYPES`, while non-empty options are the exact
+    /// CR 205.2a: A choice among card types. Empty `options` means any card type
+    /// of a normal game, `CoreType::CHOOSABLE_TYPES`; non-empty options are the exact
     /// Oracle-listed legal domain in printed order.
     CardType {
         options: Vec<CoreType>,
@@ -8913,6 +8912,10 @@ pub enum FilterProp {
         from: Option<Zone>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Zone>,
+        /// CR 701.17a: the action that moved it, where the words name one ("that was milled
+        /// this turn": a surveilled or discarded card isn't meant). `None` = however it moved.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<ThisWayCause>,
     },
     /// CR 508.1a: Creature was declared as an attacker this turn.
     /// `None` matches a board-wide declaration (any defender), checked against
@@ -11288,6 +11291,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
@@ -12182,6 +12186,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::StartingDeckSize { .. }
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::CountersOn { .. }
@@ -14976,6 +14981,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         // without an ability in scope either way.
         QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
@@ -15896,6 +15902,11 @@ pub enum QuantityRef {
     /// again for the same value". Resolves to 0 outside a discover-trigger
     /// context (fail-safe; no card references it elsewhere).
     TriggeringDiscoverValue,
+    /// CR 120.10 + CR 608.2c: the damage of the triggering event itself, the whole amount or the
+    /// excess ("is dealt excess damage, ~ deals damage equal to the excess"). `EventContextAmount`
+    /// is the untyped "that much", which a nearer instruction of the resolution can shadow, and
+    /// `PreviousEffectAmount` reads damage dealt "this way".
+    TriggeringDamage { channel: DamageChannel },
     /// CR 701.22a + CR 701.22d: The number of cards actually looked at by
     /// the scry that fired the current "whenever you scry" trigger — read
     /// from the trigger's OWN preserved `PlayerPerformedAction::Scry` event
@@ -17029,6 +17040,7 @@ impl QuantityRef {
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
@@ -17220,6 +17232,7 @@ impl QuantityRef {
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::StartingDeckSize { .. }
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::PlayerCount { .. }
@@ -17324,6 +17337,7 @@ impl QuantityRef {
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
             | QuantityRef::TriggeringDiscoverValue
+            | QuantityRef::TriggeringDamage { .. }
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
             | QuantityRef::ObjectCount { .. }
@@ -18406,6 +18420,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::BasicLandTypeCount { .. } | QuantityRef::CardsExiledBySource { .. } | QuantityRef::DeployedBossCount
         // Numbers, counters on players, and resolution/turn records.
         | QuantityRef::LifeAboveStarting | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
@@ -18429,6 +18444,71 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ChosenDieResult { .. }
         | QuantityRef::CoinFlipCount { .. }
         | QuantityRef::VoteCount { .. } => ObjectScopeRead::Unscoped,
+    }
+}
+
+/// CR 120.1 + CR 608.2c + CR 608.2h: whether an instruction reads the object an earlier
+/// instruction of its chain acted on ("it", "its controller") some other way than through its
+/// object slots ([`effect_parent_ref_slots`]): as the source of the damage it deals ("It deals
+/// damage equal to its power to its controller"), or in a number ("where X is its mana value",
+/// "for each tapped creature its controller controls").
+pub fn effect_reads_chain_target_beyond_slots(effect: &Effect) -> bool {
+    if matches!(
+        effect,
+        Effect::DealDamage {
+            damage_source: Some(_),
+            ..
+        }
+    ) {
+        return true;
+    }
+    let mut reads = false;
+    effect.for_each_quantity_expr(&mut |quantity| {
+        reads |= quantity_reads_chain_target(quantity);
+    });
+    reads
+}
+
+/// Whether `quantity` reads an object that the chain's targets, or the object an earlier
+/// instruction handed the chain, can supply: through an object scope
+/// (`object_scope_reads_chain_target`), a target slot of its own, or a counted population
+/// described by that object or its controller or owner.
+pub fn quantity_reads_chain_target(quantity: &QuantityExpr) -> bool {
+    quantity.any_ref(&mut |qty| {
+        quantity_ref_target_slot_spec(qty).is_some()
+            || match quantity_ref_object_scope_read(qty) {
+                ObjectScopeRead::ObjectInformation(scope)
+                | ObjectScopeRead::CounterCount(scope) => object_scope_reads_chain_target(scope),
+                ObjectScopeRead::Unscoped => false,
+            }
+    }) || quantity_expr_grammar_any(quantity, &|node| match node {
+        FilterGrammarNode::Filter(filter) => filter_refs_parent_target(filter),
+        FilterGrammarNode::Prop(_) | FilterGrammarNode::Player(_) => false,
+    })
+}
+
+/// CR 115.1 + CR 608.2c: the object scopes that resolve to the ability's
+/// first object target, its recipient, its chain root's target or the object
+/// an earlier instruction referred to. The source, event, batch, exile-pile and
+/// fixed-object scopes name something else.
+fn object_scope_reads_chain_target(scope: ObjectScope) -> bool {
+    match scope {
+        ObjectScope::Target
+        | ObjectScope::Recipient
+        | ObjectScope::Anaphoric
+        | ObjectScope::Demonstrative
+        | ObjectScope::ChainRootTarget => true,
+        ObjectScope::Source
+        | ObjectScope::EventSource
+        | ObjectScope::EventTarget
+        | ObjectScope::CostPaidObject
+        | ObjectScope::AmassedArmy
+        | ObjectScope::OtherRevealedCard
+        | ObjectScope::OwnedLinkedExileCard
+        | ObjectScope::BatchSource
+        | ObjectScope::RingBearer
+        | ObjectScope::GrantingObject
+        | ObjectScope::SpecificObject { .. } => false,
     }
 }
 
@@ -33156,6 +33236,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::LifeAboveStarting
         | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::TriggeringDamage { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. }
@@ -56621,8 +56702,10 @@ mod tests {
             ChoiceType::CardType {
                 options: vec![
                     CoreType::Artifact,
+                    CoreType::Battle,
                     CoreType::Enchantment,
                     CoreType::Instant,
+                    CoreType::Kindred,
                     CoreType::Planeswalker,
                     CoreType::Sorcery,
                 ],
@@ -56630,7 +56713,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&decoded).unwrap(),
-            r#"{"CardType":{"options":["Artifact","Enchantment","Instant","Planeswalker","Sorcery"]}}"#
+            r#"{"CardType":{"options":["Artifact","Battle","Enchantment","Instant","Kindred","Planeswalker","Sorcery"]}}"#
         );
 
         let explicit = r#"{"CardType":{"options":["Sorcery","Artifact"]}}"#;
@@ -56648,7 +56731,7 @@ mod tests {
         )
         .is_err());
         assert!(serde_json::from_str::<ChoiceType>(
-            r#"{"CardType":{"excluded":["Artifact","Creature","Enchantment","Instant","Land","Planeswalker","Sorcery"]}}"#
+            r#"{"CardType":{"excluded":["Artifact","Battle","Creature","Enchantment","Instant","Kindred","Land","Planeswalker","Sorcery"]}}"#
         )
         .is_err());
     }
@@ -56663,15 +56746,17 @@ mod tests {
             ChoiceType::legal_card_type_options(options),
             CoreType::CHOOSABLE_TYPES.to_vec()
         );
+        for (answer, card_type) in [("Battle", CoreType::Battle), ("Kindred", CoreType::Kindred)] {
+            assert_eq!(
+                ChoiceValue::from_choice(&generic, answer),
+                Some(ChoiceValue::CardType(card_type)),
+                "a card type of a normal game"
+            );
+        }
         assert_eq!(
-            ChoiceValue::from_choice(&generic, "Battle"),
+            ChoiceValue::from_choice(&generic, "Dungeon"),
             None,
-            "generic engine policy must reject Battle"
-        );
-        assert_eq!(
-            ChoiceValue::from_choice(&generic, "Kindred"),
-            None,
-            "generic engine policy must reject Kindred"
+            "not a card type of a normal game"
         );
 
         let explicit = ChoiceType::CardType {
@@ -59077,6 +59162,7 @@ mod tests {
             FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             },
             FilterProp::Owned {
                 controller: ControllerRef::Opponent,

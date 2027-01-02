@@ -2247,17 +2247,15 @@ pub(crate) fn bind_resolving_ability_referents(
     // scoped-player stamp above: bind `scoped_player` from the ability's lone
     // `TargetRef::Player` before the change_zone choosers run at resolution.
     if ability.scoped_player.is_none() {
-        let single_player_target = ability
-            .targets
-            .iter()
-            .filter(|target| matches!(target, TargetRef::Player(_)))
-            .count()
-            == 1;
-        if single_player_target
-            && crate::game::effects::ability_uses_relative_controller_scoped(ability)
-        {
-            let actor = ability.target_player();
-            ability.set_scoped_player_recursive(actor);
+        crate::game::effects::bind_scoped_player_to_lone_player_target(ability);
+        // CR 700.2 + CR 608.2c: each chosen mode names its own player ("target player returns a
+        // creature card from their graveyard to their hand", Obscura Confluence).
+        let mut next = ability.sub_ability.as_deref_mut();
+        while let Some(node) = next {
+            if crate::game::effects::crosses_modal_boundary(node) {
+                crate::game::effects::bind_scoped_player_to_lone_player_target(node);
+            }
+            next = node.sub_ability.as_deref_mut();
         }
     }
 

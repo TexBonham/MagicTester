@@ -23556,10 +23556,10 @@ fn try_parse_subjectless_cant(lower: &str) -> Option<ImperativeFamilyAst> {
     // CR 702.18a + CR 109.5: "can't be the target [of ...]" granted to the target
     // for a duration (Vines of Vastwood). The opponent-scoped form is scoped from
     // the granting controller, not Hexproof; see `cant_be_targeted_effect_grant`.
-    if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(clean) {
+    if let Some(mode) = crate::parser::oracle_keyword::classify_cant_be_targeted(clean) {
         return Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
             static_abilities: vec![StaticDefinition::continuous()
-                .modifications(vec![super::subject::cant_be_targeted_effect_grant(scope)])],
+                .modifications(vec![super::subject::cant_be_targeted_effect_grant(mode)])],
             duration: Some(duration),
             target: None,
             end_cost: None,
@@ -27637,6 +27637,7 @@ mod tests {
             if target.properties.contains(&FilterProp::ZoneChangedThisTurn {
                 from: Some(Zone::Battlefield),
                 to: Some(Zone::Graveyard),
+                by: None,
             })),
             "{accepted:?}"
         );
@@ -27685,6 +27686,7 @@ mod tests {
             assert!(target.properties.contains(&FilterProp::ZoneChangedThisTurn {
                 from,
                 to: Some(Zone::Graveyard),
+                by: None,
             }), "{text}: {target:?}");
         }
     }
@@ -27730,6 +27732,7 @@ mod tests {
                         FilterProp::ZoneChangedThisTurn {
                             from: Some(Zone::Battlefield),
                             to: Some(Zone::Graveyard),
+                            by: None,
                         }
                     )));
                 }

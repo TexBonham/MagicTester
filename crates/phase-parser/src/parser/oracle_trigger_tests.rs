@@ -16617,6 +16617,52 @@ fn trigger_intervening_if_that_creature_was_dealt_excess_damage_this_turn() {
     );
 }
 
+/// CR 120.10 + CR 608.2c: "the excess" and "that excess damage" are amounts of the damage that
+/// the condition names, of the event itself or of the intervening "if".
+#[test]
+fn the_excess_that_the_condition_names_is_an_amount() {
+    let toralf = parse_trigger_line(
+        "Whenever a creature or planeswalker an opponent controls is dealt excess noncombat damage, Toralf deals damage equal to the excess to any target other than that permanent.",
+        "Toralf",
+    );
+    let effect = &*toralf.execute.as_ref().expect("a body").effect;
+    let Effect::DealDamage {
+        amount:
+            QuantityExpr::Ref {
+                qty:
+                    QuantityRef::TriggeringDamage {
+                        channel: DamageChannel::Excess,
+                    },
+            },
+        target: TargetFilter::Or { filters },
+        ..
+    } = effect
+    else {
+        panic!("the excess to any other target, got {effect:?}");
+    };
+    assert_eq!(filters.len(), 2, "players, and permanents but one");
+
+    let electromancer = parse_trigger_line(
+        "Whenever this creature deals combat damage to a creature, if that creature was dealt excess damage this turn, you get X {E}, where X is that excess damage.",
+        "Overclocked Electromancer",
+    );
+    let effect = &*electromancer.execute.as_ref().expect("a body").effect;
+    assert!(
+        matches!(
+            effect,
+            Effect::GainEnergy {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::DamageDealtThisTurn {
+                        channel: DamageChannel::Excess,
+                        ..
+                    },
+                },
+            }
+        ),
+        "energy for the excess, got {effect:?}"
+    );
+}
+
 /// CR 120.10 + CR 603.4: Rith, Liberated Primeval's phase trigger with an
 /// opponent-scoped excess-damage intervening-if must set `channel: Excess`
 /// and produce a non-trivial target filter. `parse_type_phrase_folding` emits

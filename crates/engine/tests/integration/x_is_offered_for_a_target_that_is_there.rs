@@ -14,6 +14,8 @@ use engine::types::zones::Zone;
 const KOZILEK: &str = "When you cast this spell, if you have fewer than seven cards in hand, draw cards equal to the difference.\nMenace\nDiscard a card with mana value X: Counter target spell with mana value X.";
 const GORILLA_SHAMAN: &str = "{X}{X}{1}: Destroy target noncreature artifact with mana value X.";
 const SORIN: &str = "During your turn, creatures and planeswalkers you control have lifelink.\n[+2]: Sorin deals 1 damage to target player or planeswalker.\n[−X]: Return target creature card with mana value X from your graveyard to the battlefield. That creature is a Vampire in addition to its other types.";
+const ARYEL: &str = "Vigilance\n{2}{W}, {T}: Create a 2/2 white Knight creature token with vigilance.\n{B}, {T}, Tap X untapped Knights you control: Destroy target creature with power X or less.";
+const RESONANCE_TECHNICIAN: &str = "Flying\nWhen this creature enters, you may discard a card. If you do, investigate twice.\n{T}, Tap X untapped artifacts you control: Copy target instant or sorcery spell you control with mana value X. You may choose new targets for the copy.";
 const SPELL_BURST: &str = "Buyback {3} (You may pay an additional {3} as you cast this spell. If you do, put this card into your hand as it resolves.)\nCounter target spell with mana value X.";
 
 fn activate(runner: &mut GameRunner, source: ObjectId, ability_index: usize) {
@@ -134,6 +136,70 @@ fn sorin_offers_the_mana_values_in_the_graveyard() {
     let (mut runner, sorin) = sorin_with(&[3, 7]);
     activate(&mut runner, sorin, 1);
     assert_eq!(offered_x(&runner), [3]);
+}
+
+/// The Knights are Aryel's X, and she is tapped for the {T} herself.
+#[test]
+fn aryel_needs_as_many_other_knights_as_the_weakest_creature_has_power() {
+    let aryel_with = |knights: usize| {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_creature(P1, "Hill Giant", 3, 3);
+        for _ in 0..knights {
+            scenario
+                .add_creature(P0, "Knight of Malice", 3, 3)
+                .with_subtypes(vec!["Knight"]);
+        }
+        scenario.with_mana_pool(
+            P0,
+            vec![ManaUnit::new(ManaType::Black, ObjectId(0), false, vec![])],
+        );
+        let aryel = scenario
+            .add_creature_from_oracle(P0, "Aryel, Knight of Windgrace", 4, 4, ARYEL)
+            .with_subtypes(vec!["Human", "Knight"])
+            .id();
+        (scenario.build(), aryel)
+    };
+    let (runner, aryel) = aryel_with(2);
+    assert!(
+        !can_activate_ability_now(runner.state(), P0, aryel, 1),
+        "X = 2 reaches nothing, and there is no third Knight to tap"
+    );
+    let (mut runner, aryel) = aryel_with(3);
+    assert!(can_activate_ability_now(runner.state(), P0, aryel, 1));
+    activate(&mut runner, aryel, 1);
+    assert_eq!(offered_x(&runner), [3]);
+}
+
+#[test]
+fn resonance_technician_needs_as_many_artifacts_as_the_spell_has_mana_value() {
+    for artifacts in [1, 2] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        for _ in 0..artifacts {
+            scenario.add_artifact_from_oracle(P0, "Ornament", "");
+        }
+        let technician = scenario
+            .add_creature_from_oracle(P0, "Resonance Technician", 4, 4, RESONANCE_TECHNICIAN)
+            .id();
+        let spell = scenario
+            .add_spell_to_hand_from_oracle(P0, "Quick Study", true, "Draw two cards.")
+            .with_mana_cost(ManaCost::generic(2))
+            .id();
+        let colorless = ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]);
+        scenario.with_mana_pool(P0, vec![colorless; 2]);
+        let mut runner = scenario.build();
+        runner.cast(spell).commit();
+        assert_eq!(
+            can_activate_ability_now(runner.state(), P0, technician, 0),
+            artifacts == 2,
+            "{artifacts} artifacts for a spell of mana value 2"
+        );
+        if artifacts == 2 {
+            activate(&mut runner, technician, 0);
+            assert_eq!(offered_x(&runner), [2]);
+        }
+    }
 }
 
 #[test]

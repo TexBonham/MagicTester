@@ -1033,6 +1033,57 @@ fn affected_names_the_source(affected: Option<&TargetFilter>) -> bool {
     matches!(affected, None | Some(TargetFilter::SelfRef))
 }
 
+/// CR 303.4b + CR 613.4c: "Enchanted creature gets +2/+2 for each other enchantment" (Ancestral
+/// Mask) counts the enchantments other than the Aura itself. `FilterProp::Another` in a bonus
+/// that is worked out for its recipient means "other than the recipient", which is right for "each
+/// other creature you control" (Bravado); a creature isn't what the Aura or Equipment is by
+/// itself, so there "other" means the source.
+pub(crate) fn exclude_the_attachment_from_its_own_kind(def: &mut StaticDefinition) {
+    if !def
+        .affected
+        .as_ref()
+        .is_some_and(TargetFilter::contains_source_attachment_host)
+    {
+        return;
+    }
+    for modification in &mut def.modifications {
+        let Some(quantity) = continuous_modification_dynamic_quantity_mut(modification) else {
+            continue;
+        };
+        quantity.each_ref_mut(&mut |qty| {
+            if let QuantityRef::ObjectCount { filter } = qty {
+                exclude_the_source_from_its_own_kind(filter);
+            }
+        });
+    }
+}
+
+fn exclude_the_source_from_its_own_kind(filter: &mut TargetFilter) {
+    let TargetFilter::Typed(typed) = filter else {
+        return;
+    };
+    let of_the_source = typed.type_filters.iter().any(|kind| match kind {
+        TypeFilter::Enchantment | TypeFilter::Artifact => true,
+        TypeFilter::Subtype(subtype) => matches!(subtype.as_str(), "Aura" | "Equipment"),
+        _ => false,
+    });
+    if !of_the_source
+        || typed.type_filters.contains(&TypeFilter::Creature)
+        || !typed.properties.contains(&FilterProp::Another)
+    {
+        return;
+    }
+    typed.properties.retain(|prop| *prop != FilterProp::Another);
+    *filter = TargetFilter::And {
+        filters: vec![
+            std::mem::replace(filter, TargetFilter::Any),
+            TargetFilter::Not {
+                filter: Box::new(TargetFilter::SelfRef),
+            },
+        ],
+    };
+}
+
 /// Mutable mirror of `game::quantity::continuous_modification_dynamic_quantity`.
 /// Enumerated without a wildcard for the same reason the immutable twin is: a
 /// future `QuantityExpr`-carrying variant must force a decision in both.

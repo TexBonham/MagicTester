@@ -15877,7 +15877,7 @@ fn protection_quality_label_tail(quality: MatchedProtectionQuality) -> String {
             format!("protection from {name}")
         }
         MatchedProtectionQuality::CardType(core) => {
-            // Matched card-type qualities are always one of the seven the
+            // Matched card-type qualities are always one of those the
             // matcher accepts; the fallback is unreachable from our own rids.
             let name = core.protection_quality_str().unwrap_or("card");
             format!("protection from {name}")
@@ -17573,6 +17573,9 @@ fn extract_etb_counters_from_effect(
                 } => Some(*object_id),
                 ProposedEvent::TokenEntry { entry_ref, .. } => Some(*entry_ref),
                 ProposedEvent::OutsideGameCardEntry { entry_ref, .. } => Some(*entry_ref),
+                ProposedEvent::CreateToken { .. } => {
+                    Some(crate::game::quantity::TOKEN_BEING_CREATED)
+                }
                 _ => None,
             };
             let ctx = crate::game::quantity::QuantityContext {

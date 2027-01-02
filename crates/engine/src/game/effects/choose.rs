@@ -2033,7 +2033,7 @@ mod tests {
     }
 
     #[test]
-    fn choose_card_type_offers_seven_types() {
+    fn choose_card_type_offers_the_types_of_a_normal_game() {
         let mut state = GameState::new_two_player(42);
         let ability = make_choose_ability(ChoiceType::card_type());
         let mut events = Vec::new();
@@ -2041,11 +2041,11 @@ mod tests {
 
         match &state.waiting_for {
             WaitingFor::NamedChoice { options, .. } => {
-                assert_eq!(options.len(), 7);
+                assert_eq!(options.len(), 9);
                 assert!(options.iter().any(|i: &String| i == "Creature"));
                 assert!(options.iter().any(|i: &String| i == "Instant"));
-                assert!(!options.iter().any(|i: &String| i == "Battle"));
-                assert!(!options.iter().any(|i: &String| i == "Kindred"));
+                assert!(options.iter().any(|i: &String| i == "Battle"));
+                assert!(options.iter().any(|i: &String| i == "Kindred"));
             }
             other => panic!("Expected NamedChoice, got {:?}", other),
         }

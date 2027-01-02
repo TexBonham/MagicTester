@@ -1674,6 +1674,7 @@ fn parse_target_with_referent<'a>(
     }
 
     if let Some((filter, rest)) = parse_any_target(text, &lower) {
+        let (filter, rest) = exclude_event_object_from_any_target(filter, rest, ctx);
         return (filter, rest, syntax);
     }
 
@@ -8130,7 +8131,9 @@ fn is_population_player_anaphor(phrase: &nom_target::ControllerPhrase) -> bool {
     matches!(
         (&phrase.subject, phrase.tense),
         (
-            ControllerSubject::Anaphoric(PlayerAnaphor::They | PlayerAnaphor::ThatPlayer),
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::They | PlayerAnaphor::ThatPlayer | PlayerAnaphor::ThosePlayers
+            ),
             ControllerTense::Present,
         )
     )
@@ -8218,12 +8221,18 @@ fn legacy_reader_admits(phrase: &nom_target::ControllerPhrase) -> bool {
         ) => true,
         // Present tense only; a past-tense look-back ("its controller
         // controlled") is not admitted.
-        (ControllerSubject::Anaphoric(PlayerAnaphor::ItsController), ControllerTense::Present) => {
-            true
-        }
-        (ControllerSubject::Anaphoric(PlayerAnaphor::ItsController), ControllerTense::Past) => {
-            false
-        }
+        (
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::ItsController | PlayerAnaphor::ThosePlayers,
+            ),
+            ControllerTense::Present,
+        ) => true,
+        (
+            ControllerSubject::Anaphoric(
+                PlayerAnaphor::ItsController | PlayerAnaphor::ThosePlayers,
+            ),
+            ControllerTense::Past,
+        ) => false,
     }
 }
 
@@ -8278,7 +8287,9 @@ fn interim_you_anaphor_seed(phrase: &nom_target::ControllerPhrase) -> Option<Con
         | (
             ControllerSubject::Direct(_)
             | ControllerSubject::Anaphoric(
-                PlayerAnaphor::ItsController | PlayerAnaphor::ThatOpponent,
+                PlayerAnaphor::ItsController
+                | PlayerAnaphor::ThatOpponent
+                | PlayerAnaphor::ThosePlayers,
             ),
             ControllerTense::Present | ControllerTense::Past,
         ) => None,
@@ -8306,7 +8317,9 @@ fn look_back_scoped_player_seed(phrase: &nom_target::ControllerPhrase) -> Option
         | (
             ControllerSubject::Direct(_)
             | ControllerSubject::Anaphoric(
-                PlayerAnaphor::ItsController | PlayerAnaphor::ThatOpponent,
+                PlayerAnaphor::ItsController
+                | PlayerAnaphor::ThatOpponent
+                | PlayerAnaphor::ThosePlayers,
             ),
             ControllerTense::Present | ControllerTense::Past,
         ) => None,
@@ -11661,11 +11674,16 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
     if let Ok((rest, excluded)) = negated {
         return Some((
             vec![
-                FilterProp::ZoneChangedThisTurn { from: None, to },
+                FilterProp::ZoneChangedThisTurn {
+                    from: None,
+                    to,
+                    by: None,
+                },
                 FilterProp::Not {
                     prop: Box::new(FilterProp::ZoneChangedThisTurn {
                         from: Some(excluded),
                         to,
+                        by: None,
                     }),
                 },
             ],
@@ -11695,6 +11713,26 @@ fn parse_zone_change_provenance(
 ) -> Option<(FilterProp, usize)> {
     let trimmed = input.trim_start();
     let offset = input.len() - trimmed.len();
+    // CR 701.17a: "in a graveyard that was milled this turn" (Tato Farmer) names the action, not
+    // only the two zones: a card put there from the library in another way isn't meant.
+    if to == Some(Zone::Graveyard) {
+        if let Ok((rest, _)) = (
+            tag::<_, _, OracleError<'_>>("that "),
+            alt((tag("were "), tag("was "))),
+            tag("milled this turn"),
+        )
+            .parse(trimmed)
+        {
+            return Some((
+                FilterProp::ZoneChangedThisTurn {
+                    from: Some(Zone::Library),
+                    to,
+                    by: Some(ThisWayCause::Milled),
+                },
+                offset + trimmed.len() - rest.len(),
+            ));
+        }
+    }
     let (rest, from) = (
         tag::<_, _, OracleError<'_>>("that "),
         alt((tag("were "), tag("was "))),
@@ -11717,7 +11755,7 @@ fn parse_zone_change_provenance(
         Err(_) => rest,
     };
     Some((
-        FilterProp::ZoneChangedThisTurn { from, to },
+        FilterProp::ZoneChangedThisTurn { from, to, by: None },
         offset + trimmed.len() - rest.len(),
     ))
 }
@@ -13437,6 +13475,44 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
         return Some((any_target_population(negated_types), &rest[consumed..]));
     }
     Some((TargetFilter::Any, rest))
+}
+
+/// CR 115.4 + CR 608.2k: "any target other than that permanent" (Toralf), where the
+/// trigger's condition names the permanent. Any other tail is left to the caller.
+fn exclude_event_object_from_any_target<'a>(
+    filter: TargetFilter,
+    rest: &'a str,
+    ctx: &ParseContext,
+) -> (TargetFilter, &'a str) {
+    let Some(DemonstrativeObjectPin::Object(event_object)) =
+        ctx.demonstrative_object_ref.as_deref()
+    else {
+        return (filter, rest);
+    };
+    let lower = rest.to_lowercase();
+    let excluded = nom_on_lower(rest, &lower, |input| {
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>(" other than that "),
+                alt((tag("permanent"), tag("creature"), tag("planeswalker"))),
+            ),
+        )
+        .parse(input)
+    });
+    match excluded {
+        Some(((), after)) if filter == TargetFilter::Any => {
+            let permanent =
+                TypedFilter::any_target_permanent().properties(vec![FilterProp::DistinctFrom {
+                    reference: Box::new(event_object.clone()),
+                }]);
+            let filter = TargetFilter::Or {
+                filters: vec![TargetFilter::Player, TargetFilter::Typed(permanent)],
+            };
+            (filter, after)
+        }
+        _ => (filter, rest),
+    }
 }
 
 /// CR 115.4: "any target" spelled out as a player or a creature, planeswalker
@@ -27697,6 +27773,7 @@ mod tests {
                 FilterProp::ZoneChangedThisTurn {
                     from: Some(Zone::Battlefield),
                     to: Some(Zone::Graveyard),
+                    by: None,
                 }
             )));
         }

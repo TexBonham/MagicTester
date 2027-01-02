@@ -4918,6 +4918,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::LinkedCollectionCounterPlayPermission
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
+        | StaticMode::CantBeCounteredBy { .. }
         | StaticMode::CantBeCopied
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }

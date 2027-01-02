@@ -1314,10 +1314,9 @@ pub(crate) fn parse_enchanted_equipped_predicate(
         );
     }
 
-    // --- "can't be the target of ..." with a source-kind / quality qualifier ---
-    // CR 115.1: not expressible by `CantBeTargeted { who }`; fail closed.
-    if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(body_lower) {
-        return vec![super::evasion::source_qualified_cant_be_targeted_gap(
+    // --- "can't be the target of ..." with a qualifier that isn't read: fail closed. ---
+    if crate::parser::oracle_keyword::is_unread_cant_be_targeted(body_lower) {
+        return vec![super::evasion::unread_cant_be_targeted_gap(
             affected,
             description,
         )];
@@ -1325,16 +1324,8 @@ pub(crate) fn parse_enchanted_equipped_predicate(
 
     // --- "can't be the target of spells or abilities [your opponents control]" ---
     // CR 702.18a / CR 702.11b / CR 109.5: Descriptive targeting prohibition.
-    if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(body_lower) {
-        let who = match scope {
-            crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-                crate::types::statics::ProhibitionScope::AllPlayers
-            }
-            crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                crate::types::statics::ProhibitionScope::Opponents
-            }
-        };
-        let mut def = StaticDefinition::new(StaticMode::CantBeTargeted { who })
+    if let Some(mode) = crate::parser::oracle_keyword::classify_cant_be_targeted(body_lower) {
+        let mut def = StaticDefinition::new(mode)
             .affected(affected.clone())
             .description(description.to_string());
         if let Some(condition) = &suffix_condition {
@@ -3248,6 +3239,7 @@ mod tests {
             parse_restriction_modes(plax),
             Some(vec![StaticMode::CantBeTargeted {
                 who: ProhibitionScope::Opponents,
+                by: Default::default(),
             }]),
             "reach guard: the targeting prohibition parses"
         );

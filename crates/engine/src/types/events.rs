@@ -3946,6 +3946,7 @@ mod tests {
             to: Zone::Battlefield,
             record: Box::new(ZoneChangeRecord {
                 departed_face_down: None,
+                moved_by: None,
                 name: "Test".to_string(),
                 ..ZoneChangeRecord::test_minimal(ObjectId(5), Some(Zone::Hand), Zone::Battlefield)
             }),

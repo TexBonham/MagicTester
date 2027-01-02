@@ -1059,7 +1059,7 @@ fn cant_be_targeted_subject(tp: &TextPair<'_>) -> Option<TargetFilter> {
 /// defaults `affected` to the source for an unread subject.
 fn cant_be_targeted_gap(subject: Option<TargetFilter>, original: &str) -> StaticDefinition {
     match subject {
-        Some(filter) => super::evasion::source_qualified_cant_be_targeted_gap(filter, original),
+        Some(filter) => super::evasion::unread_cant_be_targeted_gap(filter, original),
         None => StaticDefinition::new(StaticMode::Other(original.to_string()))
             .description(original.to_string()),
     }
@@ -3348,27 +3348,18 @@ pub(crate) fn parse_static_line_inner(
         || nom_primitives::scan_contains(tp.lower, "be targeted")
     {
         let subject = cant_be_targeted_subject(&tp);
-        // CR 115.1: a source-kind / source-quality qualifier ("of spells", "of black
-        // or red spells your opponents control") is not expressible by
-        // `CantBeTargeted { who }`; fail closed rather than emit a blanket mode.
-        if crate::parser::oracle_keyword::is_source_qualified_cant_be_targeted(tp.lower) {
+        // CR 115.1: a prohibition that names spells or abilities in a way that isn't
+        // read fails closed rather than emit a blanket mode.
+        if crate::parser::oracle_keyword::is_unread_cant_be_targeted(tp.lower) {
             return Some(cant_be_targeted_gap(subject, &text));
         }
         // CR 702.18a / CR 702.11b / CR 109.5: Descriptive targeting prohibition.
-        if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(tp.lower) {
+        if let Some(mode) = crate::parser::oracle_keyword::classify_cant_be_targeted(tp.lower) {
             let Some(affected) = subject else {
                 return Some(cant_be_targeted_gap(None, &text));
             };
-            let who = match scope {
-                crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                    crate::types::statics::ProhibitionScope::Opponents
-                }
-                crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-                    crate::types::statics::ProhibitionScope::AllPlayers
-                }
-            };
             return Some(
-                StaticDefinition::new(StaticMode::CantBeTargeted { who })
+                StaticDefinition::new(mode)
                     .affected(affected)
                     .description(text.to_string()),
             );
@@ -4709,13 +4700,14 @@ mod structural_marker_tests {
 
     /// Synthetic line: no printed permanent joins a targeting restriction to a
     /// grant under this condition. The nearest printed cards are The Aetherspark
-    /// (the conditional shape) and Karplusan Strider ("This creature can't be the
-    /// target of blue or black spells."). It pins that an unparsed restriction
-    /// declines the whole line instead of keeping only the grants after it.
+    /// (the conditional shape) and Wall of Shadows ("This creature can't be the
+    /// target of spells that can target only Walls …"). It pins that an unparsed
+    /// restriction declines the whole line instead of keeping only the grants
+    /// after it.
     #[test]
     fn inverted_self_restriction_declines_unsupported_prefix_before_quoted_grant() {
         let continuation = r#"has "{T}: Draw a card." and is goaded."#;
-        let prefix = "can't be the target of blue spells";
+        let prefix = "can't be the target of spells that can target only Walls";
         assert!(parse_restriction_modes(prefix).is_none());
         assert!(parse_continuous_modifications(continuation)
             .iter()

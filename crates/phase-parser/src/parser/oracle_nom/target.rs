@@ -218,6 +218,8 @@ pub(crate) enum PlayerAnaphor {
     ThatOpponent,
     /// "they".
     They,
+    /// "those players" / "those opponents": all of a group.
+    ThosePlayers,
     /// "its controller" / "their controller".
     ItsController,
 }
@@ -369,6 +371,10 @@ fn plural_controller_subject(input: &str) -> OracleResult<'_, ControllerSubject>
         value(
             ControllerSubject::Anaphoric(PlayerAnaphor::They),
             tag("they"),
+        ),
+        value(
+            ControllerSubject::Anaphoric(PlayerAnaphor::ThosePlayers),
+            preceded(tag("those "), alt((tag("players"), tag("opponents")))),
         ),
     ))
     .parse(input)

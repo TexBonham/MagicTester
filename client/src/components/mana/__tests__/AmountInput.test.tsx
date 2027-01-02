@@ -121,6 +121,35 @@ describe("AmountInput — rendered contract", () => {
     expect(document.getElementById(validIds[0])?.textContent).toBe("max 5");
   });
 
+  // X = 3 lies between 2 and 5, so naming the window would explain nothing.
+  it("names a refused amount instead of the window it lies in", () => {
+    const { rerender } = render(
+      <AmountInput
+        raw="3"
+        onRawChange={vi.fn()}
+        min={2}
+        max={5}
+        refused={[3]}
+        onSubmit={vi.fn()}
+        labels={LABELS}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("3 can't be chosen here");
+
+    rerender(
+      <AmountInput
+        raw="6"
+        onRawChange={vi.fn()}
+        min={2}
+        max={5}
+        refused={[3]}
+        onSubmit={vi.fn()}
+        labels={LABELS}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Enter a whole number between 2 and 5");
+  });
+
   // A11Y/value: the three controls this box replaced announced their value natively
   // (`type="range"` ⇒ slider, `type="number"` ⇒ spinbutton). A bare `type="text"` announces
   // nothing, so stepping with +/− or the arrow keys would mutate a value exposed by NOTHING —

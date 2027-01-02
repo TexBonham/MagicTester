@@ -3712,7 +3712,7 @@ pub fn score_candidates_for_parallel_worker(
     }
     // This prompt issues only selections, so Pact preflight would just apply
     // them all ahead of the deadline-bounded scorer.
-    if !choice_moves_permanents(state) && has_certified_pact_root(state, ai_player) {
+    if played_out_pick(state).is_none() && has_certified_pact_root(state, ai_player) {
         return Vec::new();
     }
 
@@ -4028,9 +4028,9 @@ fn score_candidates_uncertified(
             RootScoringPass::new(prompt_answers),
         );
     }
-    // Outcomes of moving a permanent are scored on the live resolution prompt.
+    // Outcomes of such a pick are scored on the live resolution prompt.
     // One pass keeps the evaluation cap and deadline decision-wide.
-    if choice_moves_permanents(state) {
+    if played_out_pick(state).is_some() {
         return score_candidates_core_for_root(
             root_domain,
             config,
@@ -5013,8 +5013,8 @@ fn score_candidates_core_for_root(
         }
     }
 
-    if choice_moves_permanents(state) {
-        return score_battlefield_entries(state, ctx.candidates, &mut services);
+    if let Some(pick) = played_out_pick(state) {
+        return score_played_out_picks(state, pick, ctx.candidates, &mut services);
     }
 
     let prepared = prepare_payment_candidates(state, ctx.candidates.clone());
@@ -5586,13 +5586,16 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-fn score_battlefield_entries(
+fn score_played_out_picks(
     state: &GameState,
+    pick: PlayedOutPick,
     mut candidates: Vec<engine::ai_support::CandidateAction>,
     services: &mut PlannerServices<'_>,
 ) -> Vec<(GameAction, f64)> {
     // Keep the floor finite for consumers that serialize scores as JSON.
     const UNEVALUATED_SCORE: f64 = eval::LOSS_SCORE * 2.0;
+    // Far below any difference the evaluation makes: it only decides between equals.
+    const TIE_BREAK: f64 = 1e-4;
 
     candidates.sort_by(|a, b| a.action.cmp_stable(&b.action));
     let mut scored = Vec::with_capacity(candidates.len());
@@ -5618,7 +5621,7 @@ fn score_battlefield_entries(
                 #[cfg(test)]
                 ENTRY_OUTCOMES_BEFORE_EXPIRY.with(|left| left.set(left.get().map(|n| n - 1)));
                 settled = true;
-                score
+                score + TIE_BREAK * pick.value_between_equals(state, &candidate.action)
             }
         } else {
             UNEVALUATED_SCORE
@@ -5640,49 +5643,87 @@ fn score_battlefield_entries(
     scored
 }
 
+/// CR 608.2d: what becomes of the object that an open zone choice picks, for the picks
+/// that are ranked by playing out each answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayedOutPick {
+    /// It enters or leaves the battlefield.
+    Moves,
+    /// It is copied or untapped. The evaluation counts noncreature permanents alike and
+    /// takes the same off for every tapped creature, so the pick itself decides between
+    /// positions that look equal.
+    Improves,
+}
+
+impl PlayedOutPick {
+    /// What speaks for `action` when its outcome evaluates like that of another answer.
+    fn value_between_equals(self, state: &GameState, action: &GameAction) -> f64 {
+        match (self, action) {
+            (Self::Improves, GameAction::SelectCards { cards }) => {
+                cards.iter().map(|id| intrinsic_value(state, *id)).sum()
+            }
+            _ => 0.0,
+        }
+    }
+}
+
 /// CR 608.2d: whether the open zone choice picks the object its continuation puts
-/// onto, or takes off, the battlefield. Such a pick is ranked by playing out each
-/// answer, so removal takes the opponent's best permanent.
-fn choice_moves_permanents(state: &GameState) -> bool {
-    use engine::types::ability::{Effect, TargetFilter};
+/// onto, or takes off, the battlefield, copies as a token or untaps. Such a pick is
+/// ranked by playing out each answer, so removal takes the opponent's best permanent
+/// and a copy is one of the chooser's best.
+fn played_out_pick(state: &GameState) -> Option<PlayedOutPick> {
+    use engine::types::ability::{Effect, EffectScope, TapStateChange, TargetFilter};
     use engine::types::zones::Zone;
 
     let WaitingFor::ChooseFromZoneChoice {
         source_id, cards, ..
     } = &state.waiting_for
     else {
-        return false;
+        return None;
     };
-    state.active_ability_continuation().is_some_and(|pending| {
-        // CR 701.20b: revealing the picked card moves nothing, so look past it
-        // to the instruction that does.
-        let mut node = pending.chain.as_ref();
-        while matches!(
-            node.effect,
-            engine::types::ability::Effect::Reveal {
-                target: engine::types::ability::TargetFilter::ParentTarget
-            }
-        ) {
-            let Some(next) = node.sub_ability.as_deref() else {
-                break;
-            };
-            node = next;
+    let pending = state.active_ability_continuation()?;
+    if pending.chain.source_id != *source_id {
+        return None;
+    }
+    // CR 701.20b: revealing the picked card moves nothing, so look past it
+    // to the instruction that does.
+    let mut node = pending.chain.as_ref();
+    while matches!(
+        node.effect,
+        Effect::Reveal {
+            target: TargetFilter::ParentTarget
         }
-        pending.chain.source_id == *source_id
-            && match &node.effect {
-                Effect::ChangeZone {
-                    origin,
-                    destination,
-                    target: TargetFilter::ParentTarget,
-                    ..
-                } => *destination == Zone::Battlefield || *origin == Some(Zone::Battlefield),
-                Effect::Bounce {
-                    target: TargetFilter::ParentTarget,
-                    ..
-                } => cards.iter().all(|id| state.battlefield.contains(id)),
-                _ => false,
-            }
-    })
+    ) {
+        let Some(next) = node.sub_ability.as_deref() else {
+            break;
+        };
+        node = next;
+    }
+    match &node.effect {
+        Effect::ChangeZone {
+            origin,
+            destination,
+            target: TargetFilter::ParentTarget,
+            ..
+        } if *destination == Zone::Battlefield || *origin == Some(Zone::Battlefield) => {
+            Some(PlayedOutPick::Moves)
+        }
+        Effect::Bounce {
+            target: TargetFilter::ParentTarget,
+            ..
+        } if cards.iter().all(|id| state.battlefield.contains(id)) => Some(PlayedOutPick::Moves),
+        // The instruction that asked for the permanent it describes carries the pick out.
+        Effect::CopyTokenOf {
+            source_filter: None,
+            ..
+        }
+        | Effect::SetTapState {
+            scope: EffectScope::Single,
+            state: TapStateChange::Untap,
+            ..
+        } => Some(PlayedOutPick::Improves),
+        _ => None,
+    }
 }
 
 /// Handle deterministic decisions that don't benefit from search or parallelism.
@@ -6177,7 +6218,7 @@ pub(crate) fn deterministic_choice_with_deadline(
 
     // CR 608.2d: ChooseFromZoneChoice — select cards from a tracked set.
     if let WaitingFor::ChooseFromZoneChoice { player, .. } = &state.waiting_for {
-        if choice_moves_permanents(state) {
+        if played_out_pick(state).is_some() {
             return None;
         }
 
@@ -13263,7 +13304,10 @@ mod tests {
                 runner.state().waiting_for,
                 WaitingFor::ChooseFromZoneChoice { player: P0, .. }
             ));
-            assert_eq!(choice_moves_permanents(runner.state()), enters);
+            assert_eq!(
+                played_out_pick(runner.state()),
+                enters.then_some(PlayedOutPick::Moves)
+            );
 
             let mut config = create_config(AiDifficulty::Hard, Platform::Native);
             config.search.time_budget_ms = None;
@@ -13455,6 +13499,96 @@ mod tests {
             }
         }
         assert_eq!(chosen_card(runner.state()), large);
+    }
+
+    /// CR 608.2d: the enchantment that Calix copies is chosen as the ability resolves; it is
+    /// the best one, not the least valuable. Two enchantments that aren't creatures evaluate
+    /// alike, so the costlier one is taken.
+    #[test]
+    fn ai_copies_its_best_enchantment_with_calix() {
+        const CALIX: &str = "Constellation \u{2014} Whenever Calix or another enchantment you control enters, put a +1/+1 counter on target creature.\nWhenever Calix or an enchanted creature you control deals combat damage to a player, you may create a token that's a copy of a nonlegendary enchantment you control. Do this only once each turn.";
+        for creatures in [true, false] {
+            for best in [0, 1] {
+                let mut scenario = GameScenario::new();
+                scenario.at_phase(Phase::PreCombatMain);
+                for player in [P0, P1] {
+                    scenario.with_library_top(player, &["Plains"; 3]);
+                }
+                let calix = scenario
+                    .add_creature_from_oracle(P0, "Calix, Guided by Fate", 2, 3, CALIX)
+                    .as_legendary()
+                    .id();
+                let enchantments = [0, 1].map(|index| {
+                    let size = if index == best { 6 } else { 1 };
+                    if creatures {
+                        scenario
+                            .add_creature(P0, "Spirit", size, size)
+                            .as_enchantment()
+                            .as_creature()
+                            .id()
+                    } else {
+                        scenario
+                            .add_enchantment_from_oracle(P0, "Shrine", "")
+                            .with_mana_cost(ManaCost::generic(size as u32))
+                            .id()
+                    }
+                });
+                let mut runner = scenario.build();
+                pass_until_blocks_or_attacks(&mut runner);
+                runner
+                    .declare_attackers(&[(calix, engine::game::combat::AttackTarget::Player(P1))])
+                    .expect("attack");
+                for _ in 0..12 {
+                    match runner.state().waiting_for {
+                        WaitingFor::Priority { .. } => {
+                            runner.act(GameAction::PassPriority).expect("pass");
+                        }
+                        WaitingFor::DeclareBlockers { .. } => {
+                            runner.declare_blockers(&[]).expect("no blocks");
+                        }
+                        WaitingFor::OptionalEffectChoice { .. } => {
+                            runner
+                                .act(GameAction::DecideOptionalEffect { accept: true })
+                                .expect("copy one");
+                        }
+                        _ => break,
+                    }
+                }
+                assert_eq!(
+                    chosen_card(runner.state()),
+                    enchantments[best],
+                    "creatures: {creatures}, best: {best}"
+                );
+            }
+        }
+    }
+
+    /// CR 608.2d: White Plume Adventurer untaps the best tapped creature on an opponent's
+    /// upkeep, the one that blocks best.
+    #[test]
+    fn ai_untaps_its_best_creature_with_white_plume_adventurer() {
+        const WHITE_PLUME: &str = "When this creature enters, you take the initiative.\nAt the beginning of each opponent's upkeep, untap a creature you control. If you've completed a dungeon, untap all creatures you control instead.";
+        for sizes in [[1, 6, 2], [6, 1, 2]] {
+            let mut scenario = GameScenario::new();
+            scenario.at_phase(Phase::End);
+            for player in [P0, P1] {
+                scenario.with_library_top(player, &["Plains"; 3]);
+            }
+            scenario.add_creature_from_oracle(P0, "White Plume Adventurer", 3, 3, WHITE_PLUME);
+            let creatures = sizes.map(|size| scenario.add_creature(P0, "Tapped", size, size).id());
+            let mut runner = scenario.build();
+            for id in creatures {
+                runner.state_mut().objects.get_mut(&id).unwrap().tapped = true;
+            }
+            for _ in 0..12 {
+                if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+                    break;
+                }
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            let best = sizes.iter().position(|size| *size == 6).unwrap();
+            assert_eq!(chosen_card(runner.state()), creatures[best], "{sizes:?}");
+        }
     }
 
     #[test]
