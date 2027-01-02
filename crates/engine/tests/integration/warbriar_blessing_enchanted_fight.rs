@@ -1079,8 +1079,9 @@ fn novel_nunchaku_destroyed_before_its_reflexive_fight_the_last_equipped_creatur
 /// V-C: Warbriar Blessing keeps its `target_wrong` hold: "up to one target creature
 /// you don't control" lowers to opponents' creatures, so a teammate's creature is
 /// not offered (CR 102.3, issue #12141). The attachment-fight cards that share the
-/// "enchanted/equipped creature fights" clause, and Foe-Razer Regent, are supported
-/// with no gap in the same stamped report, so the hold is not a blanket.
+/// "enchanted/equipped creature fights" clause are supported with no gap in the same
+/// stamped report, so the hold is not a blanket. Foe-Razer Regent has a row of its own:
+/// it sees a fight, but puts no counters on the creature at the end step.
 #[test]
 fn warbriar_blessing_stays_held_while_attachment_fight_cards_are_supported() {
     let committed = ConfirmedMisparses::committed();
@@ -1095,7 +1096,6 @@ fn warbriar_blessing_stays_held_while_attachment_fight_cards_are_supported() {
         "meltstrider's resolve",
         "cartouche of strength",
         "novel nunchaku",
-        "foe-razer regent",
     ];
 
     let json = engine::database::integration_fixture::json().unwrap();
