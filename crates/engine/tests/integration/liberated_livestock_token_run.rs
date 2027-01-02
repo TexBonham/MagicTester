@@ -10,7 +10,8 @@
 //! the battlefield attached to it." Rulings (2023-09-01): (L1) more tokens than
 //! expected (Doubling Season) means an Aura may be put attached to each of the
 //! additional tokens as well; (L2) an Aura that can't legally be attached to
-//! the token doesn't enter the battlefield and stays in its previous zone.
+//! the token doesn't enter the battlefield and stays in its previous zone. It
+//! isn't among the cards offered (CR 608.2d).
 //!
 //! THE PRODUCTION PARSE. Every row runs on Liberated Livestock as the
 //! production parser reads its verbatim text: the dies trigger, its one
@@ -743,9 +744,9 @@ fn assert_settled(runner: &GameRunner) {
     assert!(runner.state().stack.is_empty(), "the stack must be empty");
 }
 
-/// The observation rule: one consumer prompt per derived token, and each
-/// derived token holds exactly one of the board's Auras (`creature_only`:
-/// only the derived CREATURE tokens can hold Pacifism, CR 303.4i).
+/// The observation rule: one consumer prompt per derived token that an Aura of
+/// the board fits, and each of them holds exactly one (`creature_only`: only the
+/// derived CREATURE tokens can hold Pacifism, CR 303.4i).
 fn assert_each_token_got_one_aura(board: &Board, drive: &Drive, creature_only: bool) {
     let derived = derived_population(board);
     let state = board.runner.state();
@@ -753,10 +754,17 @@ fn assert_each_token_got_one_aura(board: &Board, drive: &Drive, creature_only: b
         !derived.is_empty(),
         "reach guard: the creation created tokens"
     );
+    let fits = |token: &ObjectId| {
+        !creature_only
+            || state.objects[token]
+                .card_types
+                .core_types
+                .contains(&CoreType::Creature)
+    };
     assert_eq!(
         drive.consumer_prompts(),
-        derived.len(),
-        "one \"you may\" per token of the creation; seen {:?}",
+        derived.iter().copied().filter(fits).count(),
+        "one \"you may\" per token of the creation that an Aura fits; seen {:?}",
         drive.seen
     );
     let mut hosts = Vec::new();
@@ -770,11 +778,7 @@ fn assert_each_token_got_one_aura(board: &Board, drive: &Drive, creature_only: b
         }
     }
     for token in &derived {
-        let is_creature = state.objects[token]
-            .card_types
-            .core_types
-            .contains(&CoreType::Creature);
-        let expected = usize::from(!creature_only || is_creature);
+        let expected = usize::from(fits(token));
         assert_eq!(
             hosts.iter().filter(|host| *host == token).count(),
             expected,
@@ -1249,8 +1253,9 @@ fn r6k_crafty_cutpurse_redirect() {
 }
 
 /// R6k, Kaya's Ghostform variant (CR 303.4i, ruling L2): "Enchant creature or
-/// planeswalker you control" can't enchant P1's Cat, so it stays in P0's
-/// hand; the Pacifisms chosen for the Bird and the Ox enter attached.
+/// planeswalker you control" can't enchant P1's tokens, so it is never offered
+/// and stays in P0's hand; the Pacifisms go to the Cat and the Bird, and "yes"
+/// for the Ox puts nothing on it.
 #[test]
 fn r6k_kayas_ghostform_denied_on_opponents_token() {
     let mut board = board(
@@ -1275,21 +1280,21 @@ fn r6k_kayas_ghostform_denied_on_opponents_token() {
         "reach guard: Enchant creature or planeswalker you control; got {enchant:?}"
     );
     let mut script = Script {
-        zone: picks(vec![ghostform, board.auras[1], board.auras[2]]),
+        zone: picks(vec![board.auras[1]]),
         ..Script::default()
     };
     let drive = run(&mut board, &mut script);
     assert_settled(&board.runner);
-    assert_eq!(drive.consumer_prompts(), 3);
+    assert_eq!(drive.count(|seen| matches!(seen, Seen::Zone(_))), 1);
     assert_eq!(board.runner.state().objects[&ghostform].zone, Zone::Hand);
     assert!(!crossed_battlefield(&drive.events, ghostform));
     let cat = the_derived(&board, "Cat");
     let bird = the_derived(&board, "Bird");
     let ox = the_derived(&board, "Ox");
     assert_eq!(board.runner.state().objects[&cat].controller, P1);
-    assert!(board.runner.state().objects[&cat].attachments.is_empty());
-    assert_eq!(attached_to(&board, board.auras[1]), Some(bird));
-    assert_eq!(attached_to(&board, board.auras[2]), Some(ox));
+    assert!(board.runner.state().objects[&ox].attachments.is_empty());
+    assert_eq!(attached_to(&board, board.auras[1]), Some(cat));
+    assert_eq!(attached_to(&board, board.auras[2]), Some(bird));
 }
 
 /// R6l (Academy Manufactor on Esix's copy of Tough Cookie; CR 616.1f, CR 707.2,
@@ -1297,9 +1302,9 @@ fn r6k_kayas_ghostform_denied_on_opponents_token() {
 /// with 3 Tough Cookie (Food Golem) copies, and Academy Manufactor then
 /// fully replaces those 3 Food copies with 3 predefined Clues, 3 predefined
 /// Foods, and 3 predefined Treasures (9 noncreature artifact tokens; 0 Tough
-/// Cookie copies, 0 creatures, 0 Tough Cookie ETB triggers). Every token the
-/// modified creation delivered is iterated (9 consumer prompts), and none can
-/// legally hold Pacifism (CR 303.4i, ruling L2), so 0 Pacifisms attach.
+/// Cookie copies, 0 creatures, 0 Tough Cookie ETB triggers). None of them can
+/// legally hold Pacifism (CR 303.4i, ruling L2), so nothing is asked and 0
+/// Pacifisms attach.
 #[test]
 fn r6l_manufactor_on_esix_copy() {
     let mut board = board(Env::EsixCookieManufactor, &pacifisms(8));
@@ -1688,52 +1693,51 @@ fn rs2_second_iteration_sees_its_own_member() {
     assert_eq!(attached_to(&board, pacifism), Some(bird));
 }
 
-/// RS3 (ruling L2, CR 303.4i): Wild Growth ("Enchant land") in the graveyard,
-/// chosen for the Cat through the multi-candidate pause (hand AND graveyard
-/// candidates), stays in the graveyard with no battlefield entry and no host
-/// prompt; the Pacifism from the hand chosen next enters attached.
+/// RS3 (ruling L2, CR 303.4i + CR 608.2d): Wild Growth ("Enchant land") in the
+/// graveyard isn't among the cards offered for the Cat, and it stays where it is;
+/// the other two Auras enter attached, and "yes" for the Ox puts nothing on it.
 #[test]
-fn rs3_illegal_aura_stays_via_the_pause() {
+fn rs3_illegal_aura_is_not_offered_beside_others() {
     let mut board = board(
         Env::Plain,
-        &[("Wild Growth", Zone::Graveyard), ("Pacifism", Zone::Hand)],
+        &[
+            ("Wild Growth", Zone::Graveyard),
+            ("Pacifism", Zone::Hand),
+            ("Rancor", Zone::Graveyard),
+        ],
     );
-    let (growth, pacifism) = (board.auras[0], board.auras[1]);
+    let (growth, pacifism, rancor) = (board.auras[0], board.auras[1], board.auras[2]);
     let mut script = Script {
-        consumer: answers(&[true, true, false]),
-        zone: picks(vec![growth, pacifism]),
+        consumer: answers(&[true, true, true]),
+        zone: Box::new(move |cards| {
+            assert!(!cards.contains(&growth), "{growth:?} in {cards:?}");
+            vec![pacifism]
+        }),
         ..Script::default()
     };
     let drive = run(&mut board, &mut script);
     assert_settled(&board.runner);
-    assert!(drive.count(|seen| matches!(seen, Seen::Zone(_))) >= 1);
+    assert_eq!(drive.count(|seen| matches!(seen, Seen::Zone(_))), 1);
     assert_eq!(drive.count(|seen| matches!(seen, Seen::AuraHost)), 0);
     assert_eq!(board.runner.state().objects[&growth].zone, Zone::Graveyard);
     assert!(!crossed_battlefield(&drive.events, growth));
-    let bird = the_derived(&board, "Bird");
-    let cat = the_derived(&board, "Cat");
-    assert!(board.runner.state().objects[&cat].attachments.is_empty());
-    assert_eq!(
-        attached_to(&board, pacifism),
-        Some(bird),
-        "paired positive: Pacifism chosen for the Bird enters attached to it"
-    );
+    let (cat, bird) = (the_derived(&board, "Cat"), the_derived(&board, "Bird"));
+    assert_eq!(attached_to(&board, pacifism), Some(cat));
+    assert_eq!(attached_to(&board, rancor), Some(bird));
+    let ox = the_derived(&board, "Ox");
+    assert!(board.runner.state().objects[&ox].attachments.is_empty());
 }
 
-/// RS3, shortcut route: a lone Wild Growth in the graveyard chosen for the
-/// Cat stays there.
+/// RS3, nothing else to offer: a lone Wild Growth in the graveyard stays there
+/// and no token is asked for.
 #[test]
-fn rs3_illegal_aura_stays_via_the_shortcut() {
+fn rs3_illegal_aura_alone_is_no_offer() {
     let mut board = board(Env::Plain, &[("Wild Growth", Zone::Graveyard)]);
     let growth = board.auras[0];
-    let mut script = Script {
-        consumer: answers(&[true]),
-        ..Script::default()
-    };
-    let drive = run(&mut board, &mut script);
+    let drive = run(&mut board, &mut Script::default());
     assert_settled(&board.runner);
-    assert_eq!(drive.consumer_prompts(), 3);
-    assert_eq!(drive.count(|seen| matches!(seen, Seen::Zone(_))), 0);
+    assert_eq!(derived_population(&board).len(), 3);
+    assert_eq!(drive.consumer_prompts(), 0);
     assert_eq!(drive.count(|seen| matches!(seen, Seen::AuraHost)), 0);
     assert_eq!(board.runner.state().objects[&growth].zone, Zone::Graveyard);
     assert!(!crossed_battlefield(&drive.events, growth));

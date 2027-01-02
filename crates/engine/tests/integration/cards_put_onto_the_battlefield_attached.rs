@@ -1,6 +1,6 @@
 //! CR 303.4i + CR 701.3a: "You may put an Aura or Equipment card from your hand or graveyard onto
 //! the battlefield attached to Danitha." The card enters on exactly that creature and nobody is asked
-//! for another host. An Aura that can't enchant it stays where it is.
+//! for another host. An Aura that can't enchant it isn't offered.
 
 use engine::game::game_object::AttachTarget;
 use engine::game::object_reads::Reader;
@@ -101,7 +101,7 @@ fn host(runner: &GameRunner, card: ObjectId) -> Option<AttachTarget> {
 
 #[test]
 fn danitha_wears_the_card_she_brings() {
-    for wanted in 0..4 {
+    for wanted in 0..3 {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         scenario.add_creature(P1, "Air Elemental", 4, 4);
@@ -116,16 +116,12 @@ fn danitha_wears_the_card_she_brings() {
         let mut runner = scenario.build();
         runner.cast(danitha).commit();
 
-        let cards = [strength, pacifism, blade, growth];
+        let cards = [strength, pacifism, blade];
         let mut offered = cards.to_vec();
         offered.sort();
-        assert_eq!(accept(&mut runner), offered);
+        assert_eq!(accept(&mut runner), offered, "{growth:?} enchants a land");
         let card = cards[wanted];
         take(&mut runner, card);
-        if card == growth {
-            assert_eq!(runner.state().objects[&growth].zone, Zone::Hand);
-            continue;
-        }
         assert_eq!(host(&runner, card), Some(AttachTarget::Object(danitha)));
         let she = &runner.state().objects[&danitha];
         assert_eq!(
@@ -136,6 +132,22 @@ fn danitha_wears_the_card_she_brings() {
             [(5, 6), (4, 4), (6, 4)][wanted]
         );
     }
+}
+
+#[test]
+fn danitha_asks_nothing_when_no_card_can_be_put_on_her() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_land(P0, "Reef");
+    let danitha = scenario
+        .add_creature_to_hand_from_oracle(P0, "Danitha, Benalia's Hope", 4, 4, DANITHA)
+        .id();
+    let growth = aura(&mut scenario, "Wild Growth", WILD_GROWTH, 1);
+    let mut runner = scenario.build();
+    runner.cast(danitha).commit();
+    assert!(next_question(&mut runner).is_none());
+    assert_eq!(runner.state().objects[&danitha].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&growth].zone, Zone::Hand);
 }
 
 /// CR 303.4i: with Danitha gone, an Equipment enters unattached and an Aura stays where it is.
@@ -254,9 +266,8 @@ fn any_number_of_auras_from_two_zones_go_onto_the_same_creature() {
     let mut runner = scenario.build();
     move_to_zone(runner.state_mut(), pacifism, Zone::Graveyard, &mut vec![]);
     runner.cast(curator).commit();
-    let mut offered = accept(&mut runner);
-    offered.retain(|card| *card != growth);
-    assert_eq!(offered, [strength, pacifism]);
+    let offered = accept(&mut runner);
+    assert_eq!(offered, [strength, pacifism], "{growth:?} enchants a land");
     runner
         .act(GameAction::SelectCards {
             cards: vec![strength, pacifism],

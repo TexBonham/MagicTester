@@ -10251,7 +10251,7 @@ fn specified_aura_host_outcome(
     }
 }
 
-/// CR 608.2d + CR 614.17d + CR 303.4g: the cards one battlefield pick may offer; an Aura with a named host is left to delivery (CR 303.4i).
+/// CR 608.2d + CR 614.17d + CR 303.4g + CR 303.4i: the cards one battlefield pick may offer. An Aura that can't legally enchant the named host, or any host when none is named, stays where it is, so it isn't offered.
 pub(crate) struct BattlefieldPickGate<'a> {
     state: &'a GameState,
     judge: AuraEntryHostJudge<'a>,
@@ -10308,9 +10308,11 @@ impl<'a> BattlefieldPickGate<'a> {
             enter_transformed,
             face_down_profile,
             with_entry_effect,
+            attach_to,
             ..
         } = &mut event
         {
+            *attach_to = self.attach_to;
             *controller_override = self.controller_override;
             *enter_transformed = self.enter_transformed;
             *face_down_profile = self.face_down_profile.cloned().map(Box::new);
@@ -10327,9 +10329,9 @@ impl<'a> BattlefieldPickGate<'a> {
                 .get(&id)
                 .is_some_and(|obj| obj.zone == Zone::Battlefield);
         };
-        // CR 614.17d binds every entry; a named host replaces CR 303.4g's host check with CR 303.4i's at delivery.
+        // CR 614.17d binds every entry; a named host replaces CR 303.4g's host check with CR 303.4i's.
         zones::can_enter_battlefield(self.state, id, self.enter_transformed)
-            && (self.attach_to.is_some() || !self.judge.lacks_legal_host(entry))
+            && !self.judge.lacks_legal_host(entry)
     }
 
     /// CR 608.2d: split ids into those this pick may offer and those it withholds, in order.
@@ -10344,10 +10346,8 @@ impl<'a> BattlefieldPickGate<'a> {
     pub(crate) fn admits_at_least(&mut self, ids: &[ObjectId], n: usize) -> bool {
         let (projected, cheap): (Vec<ObjectId>, Vec<ObjectId>) =
             ids.iter().copied().partition(|&id| {
-                self.attach_to.is_none()
-                    && self
-                        .entry(id)
-                        .is_some_and(|entry| self.judge.needs_projection(&entry))
+                self.entry(id)
+                    .is_some_and(|entry| self.judge.needs_projection(&entry))
             });
         cheap
             .into_iter()
